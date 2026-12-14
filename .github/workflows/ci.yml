@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    name: Build & Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Run Core unit tests
+        run: dotnet test tests/HyperCodex.Core.Tests -c Release --nologo
+
+  publish:
+    name: Publish ${{ matrix.rid }}
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        rid: [win-x64, osx-arm64, osx-x64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Publish self-contained single file
+        run: >
+          dotnet publish src/HyperCodex -c Release -r ${{ matrix.rid }}
+          --self-contained true
+          -p:PublishSingleFile=true
+          -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:EnableCompressionInSingleFile=true
+          -p:DebugType=none -p:DebugSymbols=false
+          -o dist/${{ matrix.rid }}
+      - name: Strip pdb
+        run: rm -f dist/${{ matrix.rid }}/*.pdb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hypercodex-${{ matrix.rid }}
+          path: dist/${{ matrix.rid }}
+
+  release:
+    name: GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+      - name: Zip per platform
+        run: |
+          cd dist
+          for d in hypercodex-*; do
+            rid="${d#hypercodex-}"
+            (cd "$d" && zip -r "../HyperCodex-$rid.zip" .)
+          done
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/HyperCodex-*.zip
+          generate_release_notes: true
