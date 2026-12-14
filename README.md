@@ -1,6 +1,6 @@
 # HyperCodex
 
-> Codex（ChatGPT 订阅账号）多账号用量管理与一键切换 · Windows 本地小工具
+> Codex（ChatGPT 订阅账号）多账号用量管理与一键切换 · **Windows + macOS** 桌面小工具
 
 **一次只登一个号，看得到每个号的实时用量，用完了手动切下一个号。** 只改 `~/.codex/auth.json` 一个文件，不碰任何会话数据——切号后历史对话照旧在、可以继续聊。
 
@@ -15,22 +15,34 @@
 - **账号收录**：三步引导添加新账号；也可不打断当前登录、原地快照刷新已有账号
 - **登录态自愈**：token 失效自动从 Codex 当前登录态找回（严格比对 account_id，绝不串号）；续期后同步写回 `auth.json`，根治 token 互踢
 - **通用连接协商**：手动代理 > 系统代理 > 环境变量代理 > 本地常见代理端口 > 直连，逐条尝试、失败自动切换，无代理机器自动落直连
-- **高分屏适配**：Per-Monitor V2 DPI 感知 + 构造期等比缩放，125% / 150% / 200% 下清晰不模糊
-- **零依赖**：C# WinForms + .NET Framework 4.x 自带运行时，单文件源码 `csc` 直编，无 NuGet、无安装器
+- **跨平台**：Avalonia UI，Windows 与 macOS 同一套布局、配色与交互；自包含单文件发布，目标机器无需安装任何运行时
+- **高分屏适配**：设备无关单位布局，Windows 125% / 150% / 200% 与 macOS Retina 下均清晰
 
 ## 快速开始
 
 ### 从源码构建
 
-要求：Windows + .NET Framework 4.x（系统自带编译器 `csc.exe`）。
+要求：[.NET 10 SDK](https://dotnet.microsoft.com/download)（Windows / macOS / Linux 均可构建）。
 
 ```bat
 git clone https://github.com/lin833532-crypto/HyperCodex.git
 cd HyperCodex
-src\build.cmd
+scripts\publish.cmd
 ```
 
-构建产物为仓库根目录下的 `HyperCodex.exe`，双击即可运行。
+产物在 `dist\` 下，均为自包含单文件，拷到目标机器双击即用：
+
+| 平台 | 产物 |
+|---|---|
+| Windows x64 | `dist\win-x64\HyperCodex.exe` |
+| macOS Apple Silicon | `dist\osx-arm64\HyperCodex` |
+| macOS Intel | `dist\osx-x64\HyperCodex` |
+
+macOS 首次运行如被 Gatekeeper 拦截：右键 → 打开，或 `xattr -d com.apple.quarantine HyperCodex`。
+
+开发调试也可直接 `dotnet run --project src/HyperCodex`。
+
+> 旧版 Windows 专用实现（WinForms + .NET Framework，`csc` 直编零依赖）保留在 [`legacy/winforms/`](legacy/winforms/)，运行 `legacy\winforms\build.cmd` 仍可构建。
 
 ### 首次使用
 
@@ -62,6 +74,10 @@ src\build.cmd
 - **自动刷新**：默认每 60 秒后台刷新；最小化时暂停，还原/切回前台立刻补刷；切换/添加/收录期间暂停避免写冲突。
 - 当前使用的行有绿色竖条 + 深绿底 + 加粗；「已耗尽」优先于「使用中」。
 
+「添加账号」三步引导弹窗：
+
+![添加账号](assets/screenshot-dialog.png)
+
 ## 配置（settings.json）
 
 程序目录下的可选配置文件，属于数据文件，升级不覆盖：
@@ -80,29 +96,30 @@ src\build.cmd
 
 修改后重启程序生效。文件必须是合法 JSON（无注释、无单引号、无尾逗号）；写坏或缺失时按默认值运行。
 
-**Codex 目录探测顺序**：`settings.json` 的 `codex_home` > 环境变量 `CODEX_HOME` > `%USERPROFILE%\.codex` > `%LOCALAPPDATA%\codex`。界面右下角可点击修改。
+**Codex 目录探测顺序**：`settings.json` 的 `codex_home` > 环境变量 `CODEX_HOME` > `~/.codex` > `%LOCALAPPDATA%\codex`（Windows）。界面右下角可点击修改。
 
 ## 命令行
 
 ```
-HyperCodex.exe                       打开界面
-HyperCodex.exe --nogui               只打印各账号用量后退出
-HyperCodex.exe --collect             收录当前 Codex 登录账号
-HyperCodex.exe --switch <slot>       直接切到指定槽
-HyperCodex.exe --debug               打印 Root / LiveAuth / 各槽状态
-HyperCodex.exe --snapshot <png>      离屏渲染主界面截图
-HyperCodex.exe --snapshot-add <png>  离屏渲染「添加账号」弹窗
+HyperCodex                       打开界面
+HyperCodex --nogui               只打印各账号用量后退出
+HyperCodex --collect             收录当前 Codex 登录账号
+HyperCodex --switch <slot>       直接切到指定槽
+HyperCodex --debug               打印 Root / LiveAuth / 各槽状态
+HyperCodex --dialog              直接显示「添加账号」弹窗（调试用）
 ```
 
-exe 编译为 `winexe`，双击看不到控制台输出；要读输出请用 cmd 运行或重定向到文件。
+Windows 上 exe 为 `winexe` 子系统，CLI 输出会自动附加到父控制台；也可重定向到文件读取。
+
+**示例模式**：设环境变量 `HYPERCODEX_MOCK=1` 后启动，界面用虚构账号（alice/bob@example.com）渲染，不读真实凭据、不发网络请求、所有动作按钮为空操作——用于截图与 UI 调试。
 
 ## 数据与隐私
 
-- 账号凭据只存在程序目录 `accounts\acc-*.json`（`auth.json` 快照），**绝不写入账号密码**，只处理 OAuth 登录态。
+- 账号凭据只存在程序目录 `accounts/acc-*.json`（`auth.json` 快照），**绝不写入账号密码**，只处理 OAuth 登录态。
 - `settings.json` 里不要放任何 token / 密码。
 - 切换/添加时自动生成 `auth.json.prev`、`auth-before-add-<时间>.json` 备份。
 - 会话数据（`~/.codex/sessions`、`thread_history_1.sqlite` 等）**只读**，不删除、不改写、不迁移。
-- **`accounts\*.json` 不可跨机器复制**：同一条 refresh token 链两地共用会互相刷废。多机请各自走「添加账号」拿独立 token 链。额度是账号级、存在服务端的，多机看到同一份用量属正常。
+- **`accounts/*.json` 不可跨机器复制**：同一条 refresh token 链两地共用会互相刷废。多机请各自走「添加账号」拿独立 token 链。额度是账号级、存在服务端的，多机看到同一份用量属正常。
 
 ## 技术要点
 
@@ -114,6 +131,15 @@ exe 编译为 `winexe`，双击看不到控制台输出；要读输出请用 cmd
 4. 备份 `auth.json` → 写入目标账号
 5. 携带项目与会话归属（`CarryOverProjectState`）：Codex 把项目列表/会话归属按账号分桶存在 `.codex-global-state.json`，切号时把各桶并回顶层，避免侧边栏变空
 6. 启动 Codex
+
+### 平台抽象（`Core/Platform.cs`）
+
+| 能力 | Windows | macOS |
+|---|---|---|
+| 关闭 Codex | 按进程名 Kill（ChatGPT / codex / 辅助进程） | 同左 |
+| 启动 Codex | `shell:AppsFolder\OpenAI.Codex_…!App` | `open -b com.openai.codex` → `-a Codex` → ChatGPT 应用逐级兜底 |
+| 系统代理 | WinINET（`WebRequest.GetSystemWebProxy`） | `scutil --proxy` 解析 |
+| 深色标题栏 | DWM `DWMWA_USE_IMMERSIVE_DARK_MODE` | 跟随系统外观 |
 
 ### 外部接口
 
@@ -127,13 +153,7 @@ exe 编译为 `winexe`，双击看不到控制台输出；要读输出请用 cmd
 
 请求头：`Authorization: Bearer <access_token>`、`chatgpt-account-id: <account_id>`、`originator: codex_cli_rs`。
 
-### 高分屏适配
-
-- `Dpi.Enable()` 在 `Main` 第一行声明 Per-Monitor V2 感知（逐级兜底），避免系统位图拉伸。
-- 布局按 96dpi 基准写绝对坐标，构造期按主屏 DPI 等比缩放控件位置与尺寸。
-- **字号绝不乘缩放系数**：`Font.Size` 单位是点，DPI 感知进程里 GDI 自动换算像素，再乘就会二次放大导致文字被裁。
-
-### 关键函数（Manager）
+### 关键函数（`Core/Manager.cs`）
 
 | 函数 | 作用 |
 |---|---|
@@ -143,17 +163,17 @@ exe 编译为 `winexe`，双击看不到控制台输出；要读输出请用 cmd
 | `SyncLiveIfSame()` | 续期后若与 live 账号一致，同步写回 auth.json |
 | `TryAdoptLiveAuth()` | 登录态失效时从 Codex 当前登录态自动找回 |
 | `GetUsage()` / `RefreshUsage()` | 拉用量、汇总成 UsageRow |
+| `SendWithFailover()` | 连接协商 + 失败换路（服务器 4xx/5xx 不换路） |
 | `Switch()` / `CarryOverProjectState()` | 切换账号 / 携带项目状态 |
 | `CollectCurrent()` / `StartLoginMode()` | 收录当前登录 / 添加账号第一步 |
 
 ## 开发指南
 
-- **编译器是 C# 6 时代的 csc（.NET Framework 自带）**：不要用 `out var`、局部函数、`??=`、模式匹配等 C# 7+ 语法。
-- JSON 用 `System.Web.Extensions` 的 `JavaScriptSerializer`，HTTP 用 `HttpWebRequest`，无第三方依赖。
-- 覆盖 exe 前先结束进程，否则报 CS0016「文件正在使用」。
-- 改布局：新增控件按 96dpi 写绝对坐标，缩放运行期统一做；自绘控件内部坐标按 `Ui.S` 现算，字号只写点数。
-- 核对真实渲染用 Win32 `PrintWindow` 抓窗口（`--snapshot` 的 `DrawToBitmap` 是 96dpi Graphics，与真机不一致，不能用来判断文字是否被裁）。
-- 自检流程：`build.cmd` → `--debug` → `--snapshot` 看图 → `--nogui` 拉用量 → 涉及写文件先备份再 `--switch` 实测。
+- **技术栈**：.NET 10 + Avalonia（跨平台 UI）；JSON 用 `System.Text.Json`，HTTP 用 `HttpClient`。核心逻辑在 `Core/`，与 UI 完全解耦。
+- **布局**：按 96dpi 基准写设备无关坐标（Avalonia 自动处理 DPI/Retina）；字号由 pt 换算为 px（×96/72）。
+- **自绘表格**：`Controls/AccountList.cs` 用 `DrawingContext` 重绘，hover/选中/滚轮与旧版一致。
+- **示例模式**：`HYPERCODEX_MOCK=1` 渲染假数据；`--dialog` 单开弹窗。截图核对用 Win32 `PrintWindow`（Windows）或系统截图（macOS）。
+- 自检流程：`dotnet build` → `--debug` → mock 模式看图 → `--nogui` 拉用量 → 涉及写文件先备份再 `--switch` 实测。
 
 ## 常见问题
 
@@ -164,13 +184,16 @@ A：可能是另一台机器/其他工具在用同一账号、把 refresh token 
 A：网络无法访问 `chatgpt.com`，或该槽 token 已失效。点「收录当前登录的账号」刷新一次，仍失败就该重登。网络抖动时程序保留上次成功数据并显示灰色「暂不可刷新」。
 
 **Q：切号后侧边栏的项目/会话不见了？**
-A：程序切换时会自动携带（`CarryOverProjectState`）。若仍为空，命令行执行一次 `HyperCodex.exe --switch <槽名>` 强制携带，或检查 `global-state.prev.json` 备份。
+A：程序切换时会自动携带（`CarryOverProjectState`）。若仍为空，命令行执行一次 `HyperCodex --switch <槽名>` 强制携带，或检查 `global-state.prev.json` 备份。
 
 **Q：切号会不会丢会话？**
 A：不会。会话在 `~/.codex/sessions` 与 `thread_history_1.sqlite`，切号只换 `auth.json` 与 UI 状态。
 
 **Q：能不能自动切换？**
 A：不做。设计就是「一次一个号、手动切」，避免账号被同时消耗。
+
+**Q：macOS 上打不开 / 提示已损坏？**
+A：未签名应用被 Gatekeeper 隔离：右键 → 打开，或终端执行 `xattr -d com.apple.quarantine ./HyperCodex`。
 
 ## 版本历史
 

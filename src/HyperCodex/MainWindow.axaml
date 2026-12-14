@@ -1,0 +1,59 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctl="using:HyperCodex.Controls"
+        x:Class="HyperCodex.Views.MainWindow"
+        Title="HyperCodex V0.5.0"
+        Width="1056" Height="400"
+        CanResize="False"
+        WindowStartupLocation="CenterScreen"
+        Background="#111318"
+        FontFamily="Microsoft YaHei UI, PingFang SC, Noto Sans CJK SC"
+        FontSize="12.667">
+    <Canvas>
+        <!-- 头部卡片 -->
+        <Border Canvas.Left="18" Canvas.Top="14" Width="1020" Height="90"
+                CornerRadius="10" Background="#1B1F26" BorderBrush="#282E38" BorderThickness="1">
+            <Canvas>
+                <Image x:Name="IconBox" Canvas.Left="24" Canvas.Top="23" Width="44" Height="44"/>
+                <Border Canvas.Left="84" Canvas.Top="18" Width="450" Height="30">
+                    <TextBlock Text="HyperCodex" FontSize="20" FontWeight="Bold"
+                               Foreground="#E6E9EF" VerticalAlignment="Center"/>
+                </Border>
+                <Border Canvas.Left="86" Canvas.Top="50" Width="420" Height="20">
+                    <TextBlock Text="V0.5.0 · 用量定时自动刷新 · 独立登录态 · 项目归属自动携带"
+                               FontSize="12" Foreground="#8A92A2" VerticalAlignment="Center"/>
+                </Border>
+                <Border x:Name="CurrentPill" Canvas.Left="674" Canvas.Top="30" Width="340" Height="32"
+                        CornerRadius="9" Background="#18261E" BorderBrush="#2E4E3A" BorderThickness="1">
+                    <TextBlock x:Name="CurrentText" Text="当前使用：读取中…"
+                               FontSize="12.667" FontWeight="Bold" Foreground="#4EC982"
+                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Border>
+            </Canvas>
+        </Border>
+
+        <!-- 账号列表卡片（高度由 LayoutFor 按账号数量决定） -->
+        <Border x:Name="ListCard" Canvas.Left="18" Canvas.Top="116" Width="1020" Height="120"
+                CornerRadius="10" Background="#1B1F26" BorderBrush="#282E38" BorderThickness="1">
+            <ctl:AccountList x:Name="List"/>
+        </Border>
+
+        <!-- 操作按钮 -->
+        <Button x:Name="BtnRefresh" Canvas.Left="18" Canvas.Top="300" Width="108" Height="38" Content="刷新用量"/>
+        <Button x:Name="BtnAdd" Canvas.Left="134" Canvas.Top="300" Width="118" Height="38" Content="添加账号"/>
+        <Button x:Name="BtnCollect" Canvas.Left="260" Canvas.Top="300" Width="190" Height="38" Content="收录当前登录的账号"/>
+        <Button x:Name="BtnOpen" Canvas.Left="458" Canvas.Top="300" Width="118" Height="38" Content="打开 Codex"/>
+        <Button x:Name="BtnSwitch" Classes="primary" Canvas.Left="828" Canvas.Top="300" Width="210" Height="38" Content="切换并使用选中账号"/>
+
+        <!-- 底部 -->
+        <Border x:Name="Divider" Canvas.Left="18" Canvas.Top="352" Width="1020" Height="1" Background="#282E38"/>
+        <Border x:Name="StatusBox" Canvas.Left="18" Canvas.Top="364" Width="420" Height="22">
+            <TextBlock x:Name="StatusLabel" Text="就绪" FontSize="12" Foreground="#8A92A2"
+                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+        </Border>
+        <Border x:Name="PathBox" Canvas.Left="568" Canvas.Top="364" Width="470" Height="22" Cursor="Hand">
+            <TextBlock x:Name="PathLabel" FontSize="12" Foreground="#76ACCD"
+                       VerticalAlignment="Center" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis"/>
+        </Border>
+    </Canvas>
+</Window>

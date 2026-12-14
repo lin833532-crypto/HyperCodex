@@ -1,0 +1,902 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Text;
+using System.Threading;
+
+namespace HyperCodex.Core;
+
+public class AuthSlot
+{
+    public string Slot;
+    public string Email;
+    public string Plan;
+    public string AccountId;
+    public string AuthPath;
+    public Dictionary<string, object> Auth;
+}
+
+// 服务器已应答（4xx/5xx）：路径没问题，不切换连接；携带状态码与响应体供鉴权失效判定。
+public class ApiHttpException : Exception
+{
+    public HttpStatusCode Status;
+    public string Body;
+    public ApiHttpException(HttpStatusCode status, string body)
+        : base("HTTP " + (int)status + " " + status + (string.IsNullOrEmpty(body) ? "" : ": " + Trunc(body)))
+    { Status = status; Body = body; }
+    static string Trunc(string s) => s.Length > 300 ? s.Substring(0, 300) : s;
+}
+
+public class Manager
+{
+    public const string ClientId = "app_EMoamEEZ73f0CkXaXp7hrann";
+    public const string UsageUrl = "https://chatgpt.com/backend-api/wham/usage";
+    public const string AccountsUrl = "https://chatgpt.com/backend-api/accounts/check/v4-2023-04-27";
+    public const string CardCreditsUrl = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits";
+    public const string TokenUrl = "https://auth.openai.com/oauth/token";
+
+    public string Root;
+    public string AccDir => Path.Combine(Root, "accounts");
+    public string IndexPath => Path.Combine(Root, "accounts.json");
+    public string SettingsPath => Path.Combine(Root, "settings.json");
+    public string CodexHome;
+    public string LiveAuth => Path.Combine(CodexHome, "auth.json");
+    public readonly IPlatform Platform;
+
+    public Manager(string root)
+    {
+        Root = root;
+        Platform = PlatformFactory.Create();
+        CodexHome = ResolveCodexHome();
+    }
+
+    // 自动探测 Codex 数据目录：settings.json 手动指定 > 环境变量 CODEX_HOME > ~/.codex
+    public string ResolveCodexHome()
+    {
+        try
+        {
+            if (File.Exists(SettingsPath))
+            {
+                var st = Json.Map(Json.Parse(File.ReadAllText(SettingsPath, Encoding.UTF8)));
+                var manual = Json.Str(st, "codex_home");
+                if (!string.IsNullOrEmpty(manual) && Directory.Exists(manual)) return manual;
+            }
+        }
+        catch { }
+
+        var env = Environment.GetEnvironmentVariable("CODEX_HOME");
+        if (!string.IsNullOrEmpty(env) && Directory.Exists(env)) return env;
+
+        var def = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex");
+        if (Directory.Exists(def)) return def;
+
+        var local = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "codex");
+        if (Directory.Exists(local)) return local;
+
+        return def;
+    }
+
+    public void SetCodexHome(string path)
+    {
+        var st = new Dictionary<string, object>();
+        if (File.Exists(SettingsPath))
+        {
+            try { st = Json.Map(Json.Parse(File.ReadAllText(SettingsPath, Encoding.UTF8))) ?? st; } catch { }
+        }
+        st["codex_home"] = path;
+        WriteAuth(SettingsPath, st);
+        CodexHome = path;
+    }
+
+    // ---------- 基础读写 ----------
+    public Dictionary<string, object> ReadAuth(string path)
+    {
+        if (!File.Exists(path)) return null;
+        var text = File.ReadAllText(path, Encoding.UTF8);
+        return Json.Map(Json.Parse(text));
+    }
+
+    public void WriteAuth(string path, object obj)
+    {
+        var text = Json.Write(obj);
+        var tmp = path + ".tmp";
+        File.WriteAllText(tmp, text, new UTF8Encoding(false));
+        if (File.Exists(path)) File.Delete(path);
+        File.Move(tmp, path);
+    }
+
+    public List<AuthSlot> LoadIndex()
+    {
+        var list = new List<AuthSlot>();
+        if (!File.Exists(IndexPath)) return list;
+        var raw = Json.Parse(File.ReadAllText(IndexPath, Encoding.UTF8));
+        object[] arr = raw as object[];
+        if (arr == null)
+        {
+            var single = Json.Map(raw);
+            if (single == null) return list;
+            arr = new object[] { single };
+        }
+        foreach (var o in arr)
+        {
+            var d = Json.Map(o);
+            if (d == null) continue;
+            var slot = new AuthSlot
+            {
+                Slot = Json.Str(d, "slot"),
+                Email = Json.Str(d, "email"),
+                Plan = Json.Str(d, "plan"),
+                AccountId = Json.Str(d, "account_id"),
+                AuthPath = Json.Str(d, "auth_path")
+            };
+            // 索引里的 auth_path 可能指向旧目录：原路径还在就用，否则按槽名到本程序 accounts\ 找（迁移自愈）
+            var localPath = string.IsNullOrEmpty(slot.Slot) ? null : Path.Combine(AccDir, slot.Slot + ".json");
+            if (!string.IsNullOrEmpty(localPath) && File.Exists(localPath)) slot.AuthPath = localPath;
+            list.Add(slot);
+        }
+        return list;
+    }
+
+    public void SaveIndex(List<AuthSlot> list)
+    {
+        var arr = new List<object>();
+        foreach (var a in list)
+        {
+            arr.Add(new Dictionary<string, object>
+            {
+                ["slot"] = a.Slot,
+                ["email"] = a.Email,
+                ["plan"] = a.Plan,
+                ["account_id"] = a.AccountId,
+                ["source"] = "manual",
+                ["auth_path"] = a.AuthPath
+            });
+        }
+        WriteAuth(IndexPath, arr);
+    }
+
+    // ---------- 令牌 ----------
+    public static Dictionary<string, object> Claims(string jwt)
+    {
+        try
+        {
+            if (string.IsNullOrEmpty(jwt)) return null;
+            var parts = jwt.Split('.');
+            if (parts.Length < 2) return null;
+            var p = parts[1].Replace('-', '+').Replace('_', '/');
+            while (p.Length % 4 != 0) p += "=";
+            var bytes = Convert.FromBase64String(p);
+            return Json.Map(Json.Parse(Encoding.UTF8.GetString(bytes)));
+        }
+        catch { return null; }
+    }
+
+    public static string EmailOf(Dictionary<string, object> auth)
+    {
+        var c = Claims(Tokens(auth, "id_token"));
+        return c == null ? null : Json.Str(c, "email");
+    }
+
+    public static string AccountIdOf(Dictionary<string, object> auth)
+    {
+        var t = Json.Map(TokensMap(auth));
+        return t == null ? null : Json.Str(t, "account_id");
+    }
+
+    public static string PlanOf(Dictionary<string, object> auth)
+    {
+        var c = Claims(Tokens(auth, "id_token"));
+        if (c == null) return "";
+        if (c.TryGetValue("https://api.openai.com/auth", out var v))
+        {
+            var sub = Json.Map(v);
+            if (sub != null && sub.ContainsKey("chatgpt_plan_type")) return Convert.ToString(sub["chatgpt_plan_type"]);
+        }
+        return "";
+    }
+
+    static object TokensMap(Dictionary<string, object> auth)
+    {
+        if (auth == null || !auth.ContainsKey("tokens")) return null;
+        return auth["tokens"];
+    }
+
+    public static string Tokens(Dictionary<string, object> auth, string key)
+    {
+        var t = Json.Map(TokensMap(auth));
+        return t == null ? null : Json.Str(t, key);
+    }
+
+    public static void SetTokens(Dictionary<string, object> auth, string key, string value)
+    {
+        var t = Json.Map(TokensMap(auth));
+        if (t != null) t[key] = value;
+    }
+
+    public long AccessExp(Dictionary<string, object> auth)
+    {
+        var c = Claims(Tokens(auth, "access_token"));
+        return c == null ? 0 : Json.Long(c, "exp");
+    }
+
+    // ---------- 通用连接协商（不特化任何机器）----------
+    public class Conn { public string Label; public IWebProxy Proxy; }
+    List<Conn> connCache; DateTime connCacheAt; Conn preferred;
+    public string LastConnLabel = "";
+    static readonly int[] ProbePorts = { 7897, 7890, 7891, 7893, 10809, 10808, 1080, 8080, 8118, 2080, 1087, 33210 };
+    readonly Dictionary<Conn, HttpClient> clients = new();
+
+    static bool PortOpen(int port)
+    {
+        try
+        {
+            using var c = new System.Net.Sockets.TcpClient();
+            var ar = c.BeginConnect("127.0.0.1", port, null, null);
+            bool ok = ar.AsyncWaitHandle.WaitOne(200);
+            if (ok && c.Connected) { c.EndConnect(ar); return true; }
+        }
+        catch { }
+        return false;
+    }
+
+    List<Conn> DiscoverConns()
+    {
+        if (connCache != null && (DateTime.UtcNow - connCacheAt).TotalSeconds < 60) return connCache;
+        var list = new List<Conn>();
+        var seen = new HashSet<string>();
+        try
+        {
+            if (File.Exists(SettingsPath))
+            {
+                var st = Json.Map(Json.Parse(File.ReadAllText(SettingsPath, Encoding.UTF8)));
+                if (st != null && st.ContainsKey("proxy"))
+                {
+                    var pu = Json.Str(st, "proxy");
+                    if (!string.IsNullOrEmpty(pu)) { list.Add(new Conn { Label = "手动代理", Proxy = new WebProxy(pu, true) }); seen.Add(pu); }
+                }
+            }
+        }
+        catch { }
+        try
+        {
+            var via = Platform.SystemProxyFor(UsageUrl);
+            if (!string.IsNullOrEmpty(via) && !seen.Contains(via))
+            { list.Add(new Conn { Label = "系统代理", Proxy = new WebProxy(via, true) }); seen.Add(via); }
+        }
+        catch { }
+        string[] evs = { "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY" };
+        foreach (var name in evs)
+        {
+            var v = Environment.GetEnvironmentVariable(name);
+            if (!string.IsNullOrEmpty(v) && !seen.Contains(v))
+            {
+                if (!v.Contains("://")) v = "http://" + v;
+                list.Add(new Conn { Label = "环境变量代理", Proxy = new WebProxy(v, true) }); seen.Add(v);
+            }
+        }
+        foreach (var port in ProbePorts)
+        {
+            if (PortOpen(port))
+            {
+                var addr = "http://127.0.0.1:" + port;
+                if (!seen.Contains(addr)) { list.Add(new Conn { Label = "本地代理 :" + port, Proxy = new WebProxy(addr, true) }); seen.Add(addr); }
+            }
+        }
+        list.Add(new Conn { Label = "直连", Proxy = null });
+        connCache = list; connCacheAt = DateTime.UtcNow;
+        return list;
+    }
+
+    HttpClient ClientFor(Conn c)
+    {
+        if (clients.TryGetValue(c, out var hc)) return hc;
+        var handler = new HttpClientHandler { UseProxy = c.Proxy != null, Proxy = c.Proxy, UseCookies = false, AllowAutoRedirect = false };
+        hc = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+        clients[c] = hc;
+        return hc;
+    }
+
+    // 发送并自动 failover；build 按候选路径构造请求。服务器应答(4xx/5xx)不换路径，抛 ApiHttpException。
+    HttpResponseMessage SendWithFailover(Func<Conn, HttpRequestMessage> build, int timeoutMs)
+    {
+        var list = DiscoverConns();
+        var ordered = new List<Conn>();
+        if (preferred != null) ordered.Add(preferred);
+        foreach (var c in list) if (c != preferred) ordered.Add(c);
+        Exception last = null;
+        foreach (var c in ordered)
+        {
+            try
+            {
+                using var req = build(c);
+                using var cts = new CancellationTokenSource(timeoutMs);
+                var resp = ClientFor(c).Send(req, cts.Token);
+                if (!resp.IsSuccessStatusCode)
+                {
+                    var body = "";
+                    try { body = resp.Content.ReadAsStringAsync().GetAwaiter().GetResult(); } catch { }
+                    var status = resp.StatusCode;
+                    resp.Dispose();
+                    preferred = c; LastConnLabel = c.Label;   // 路径本身是通的
+                    throw new ApiHttpException(status, body);
+                }
+                preferred = c; LastConnLabel = c.Label;
+                return resp;
+            }
+            catch (ApiHttpException) { throw; }   // 服务器应答：不切换
+            catch (Exception ex)
+            {
+                last = ex;
+                LogConnFail(c.Label, ex);
+            }
+        }
+        connCacheAt = DateTime.MinValue;   // 全失败：下次重新探测
+        throw last ?? new Exception("无可用连接路径");
+    }
+
+    void LogConnFail(string label, Exception ex)
+    {
+        try
+        {
+            File.AppendAllText(Path.Combine(Root, "refresh-log.txt"),
+                DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " | " + label + " | " + ex.Message + Environment.NewLine,
+                Encoding.UTF8);
+        }
+        catch { }
+    }
+
+    static void AuthHeaders(HttpRequestMessage req, Dictionary<string, object> auth)
+    {
+        req.Headers.TryAddWithoutValidation("Authorization", "Bearer " + Tokens(auth, "access_token"));
+        req.Headers.TryAddWithoutValidation("chatgpt-account-id", Tokens(auth, "account_id"));
+        req.Headers.TryAddWithoutValidation("originator", "codex_cli_rs");
+        req.Headers.TryAddWithoutValidation("User-Agent", "codex_cli_rs/0.48.0");
+        req.Headers.TryAddWithoutValidation("Accept", "application/json");
+    }
+
+    static string ReadBody(HttpResponseMessage resp)
+    {
+        using (resp) return resp.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+    }
+
+    // 续期拿到新 token 后：若该账号就是 Codex 当前登录的账号，必须同步写回 auth.json，避免 token 链互顶。
+    void SyncLiveIfSame(Dictionary<string, object> auth)
+    {
+        try
+        {
+            if (auth == null) return;
+            var id = AccountIdOf(auth);
+            if (string.IsNullOrEmpty(id)) return;
+            var live = ReadAuth(LiveAuth);
+            if (live == null) return;
+            if (!string.Equals(id, AccountIdOf(live), StringComparison.OrdinalIgnoreCase)) return;
+            if (File.Exists(LiveAuth)) File.Copy(LiveAuth, Path.Combine(Root, "auth.json.prev"), true);
+            WriteAuth(LiveAuth, auth);
+        }
+        catch { }
+    }
+
+    public bool Refresh(AuthSlot slot)
+    {
+        var auth = slot.Auth ?? ReadAuth(slot.AuthPath);
+        if (auth == null) return false;
+        var rt = Tokens(auth, "refresh_token");
+        if (string.IsNullOrEmpty(rt)) return false;
+        try
+        {
+            var body = "grant_type=refresh_token&refresh_token=" + Uri.EscapeDataString(rt) +
+                       "&client_id=" + Uri.EscapeDataString(ClientId) +
+                       "&scope=" + Uri.EscapeDataString("openid profile email");
+            var respText = ReadBody(SendWithFailover(c =>
+            {
+                var req = new HttpRequestMessage(HttpMethod.Post, TokenUrl);
+                req.Content = new StringContent(body, Encoding.UTF8, "application/x-www-form-urlencoded");
+                return req;
+            }, 30000));
+            var d = Json.Map(Json.Parse(respText));
+            if (d == null || !d.ContainsKey("access_token")) return false;
+            SetTokens(auth, "access_token", Json.Str(d, "access_token"));
+            if (d.ContainsKey("refresh_token") && d["refresh_token"] != null)
+                SetTokens(auth, "refresh_token", Json.Str(d, "refresh_token"));
+            if (d.ContainsKey("id_token") && d["id_token"] != null)
+                SetTokens(auth, "id_token", Json.Str(d, "id_token"));
+            auth["last_refresh"] = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ");
+            WriteAuth(slot.AuthPath, auth);
+            slot.Auth = auth;
+            SyncLiveIfSame(auth);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            LastRefreshError = ex.Message;
+            LastRefreshAuthFail = IsAuthFail(ex);
+            return false;
+        }
+    }
+
+    // ---------- 订阅信息（会员到期 / 重置卡）----------
+    public class SubInfo
+    {
+        public DateTime Expires = DateTime.MinValue;
+        public bool WillRenew;
+        public bool Active;
+        public int Cards = -1;
+        public int CardsUsable = -1;
+        public DateTime CardNextExpiry = DateTime.MinValue;
+        public DateTime Fetched = DateTime.MinValue;
+    }
+    readonly Dictionary<string, SubInfo> subCache = new();
+
+    public SubInfo GetSubInfo(string slot) => subCache.TryGetValue(slot, out var si) ? si : null;
+
+    // 订阅变化慢，10 分钟拉一次；失败保留旧值不清空。
+    public void RefreshSub(AuthSlot slot, Dictionary<string, object> usage)
+    {
+        if (!subCache.TryGetValue(slot.Slot, out var si)) { si = new SubInfo(); subCache[slot.Slot] = si; }
+
+        if (usage != null && usage.ContainsKey("rate_limit_reset_credits"))
+        {
+            var rc = Json.Map(usage["rate_limit_reset_credits"]);
+            if (rc != null)
+            {
+                si.Cards = (int)Json.Long(rc, "available_count");
+                si.CardsUsable = (int)Json.Long(rc, "applicable_available_count");
+            }
+        }
+
+        if (si.Expires != DateTime.MinValue && (DateTime.UtcNow - si.Fetched).TotalMinutes < 10) return;
+        try
+        {
+            var acc = Json.Map(Json.Parse(ReadBody(SendWithFailover(c =>
+            {
+                var req = new HttpRequestMessage(HttpMethod.Get, AccountsUrl);
+                AuthHeaders(req, slot.Auth);
+                return req;
+            }, 20000))));
+
+            var accounts = acc != null && acc.ContainsKey("accounts") ? Json.Map(acc["accounts"]) : null;
+            if (accounts == null) return;
+            var accId = Tokens(slot.Auth, "account_id");
+            Dictionary<string, object> entry = null;
+            if (!string.IsNullOrEmpty(accId) && accounts.ContainsKey(accId)) entry = Json.Map(accounts[accId]);
+            if (entry == null)
+            {
+                foreach (var kv in accounts)
+                {
+                    var e = Json.Map(kv.Value);
+                    if (e != null && e.ContainsKey("entitlement")) { entry = e; break; }
+                }
+            }
+            var ent = entry != null && entry.ContainsKey("entitlement") ? Json.Map(entry["entitlement"]) : null;
+            var las = entry != null && entry.ContainsKey("last_active_subscription") ? Json.Map(entry["last_active_subscription"]) : null;
+            if (ent != null)
+            {
+                var exp = Json.Str(ent, "expires_at");
+                if (!string.IsNullOrEmpty(exp) && DateTime.TryParse(exp, null, System.Globalization.DateTimeStyles.RoundtripKind, out var dt))
+                    si.Expires = dt.ToLocalTime();
+                si.Active = Json.Bool(ent, "has_active_subscription");
+                si.WillRenew = las != null ? Json.Bool(las, "will_renew") : Json.Bool(ent, "will_renew");
+                si.Fetched = DateTime.UtcNow;
+            }
+        }
+        catch (Exception ex) { LogConnFail("订阅 " + slot.Slot, ex); }
+
+        // 重置卡明细：取最近一张可用卡的到期时间（与订阅同周期）
+        try
+        {
+            var cd = Json.Map(Json.Parse(ReadBody(SendWithFailover(c =>
+            {
+                var req = new HttpRequestMessage(HttpMethod.Get, CardCreditsUrl);
+                AuthHeaders(req, slot.Auth);
+                return req;
+            }, 20000))));
+            var arr = cd != null && cd.ContainsKey("credits") ? cd["credits"] as object[] : null;
+            DateTime next = DateTime.MinValue;
+            if (arr != null)
+            {
+                foreach (var o in arr)
+                {
+                    var m = Json.Map(o);
+                    if (m == null || Json.Str(m, "status") != "available") continue;
+                    var es = Json.Str(m, "expires_at");
+                    if (!string.IsNullOrEmpty(es) && DateTime.TryParse(es, null, System.Globalization.DateTimeStyles.RoundtripKind, out var dt))
+                    {
+                        dt = dt.ToLocalTime();
+                        if (next == DateTime.MinValue || dt < next) next = dt;
+                    }
+                }
+            }
+            si.CardNextExpiry = next;
+        }
+        catch (Exception ex) { LogConnFail("重置卡 " + slot.Slot, ex); }
+    }
+
+    public void EnsureFresh(AuthSlot slot)
+    {
+        var auth = slot.Auth ?? ReadAuth(slot.AuthPath);
+        if (auth == null) return;
+        slot.Auth = auth;
+        var exp = AccessExp(auth);
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        if (exp > 0 && exp - now < 300) Refresh(slot);
+    }
+
+    // ---------- 用量 ----------
+    public Dictionary<string, object> GetUsage(Dictionary<string, object> auth)
+    {
+        return Json.Map(Json.Parse(ReadBody(SendWithFailover(c =>
+        {
+            var req = new HttpRequestMessage(HttpMethod.Get, UsageUrl);
+            AuthHeaders(req, auth);
+            return req;
+        }, 25000))));
+    }
+
+    public static string ResetText(long seconds)
+    {
+        if (seconds <= 0) return "-";
+        var span = TimeSpan.FromSeconds(seconds);
+        if (span.TotalDays >= 1) return $"{span.Days}天{span.Hours}小时";
+        if (span.TotalHours >= 1) return $"{span.Hours}小时{span.Minutes}分";
+        return $"{span.Minutes}分";
+    }
+
+    public class UsageRow
+    {
+        public string Slot;
+        public string Email;
+        public string Plan;
+        public string P5 = "…";
+        public string P7 = "…";
+        public string R5 = "-";
+        public string R7 = "-";
+        public bool Active;
+        public string Err;
+        public bool Stale;
+        public bool NeedLogin;
+        public SubInfo Sub;
+    }
+    readonly Dictionary<string, UsageRow> lastGood = new();
+    public string LastRefreshError;
+    public bool LastRefreshAuthFail;
+
+    // 鉴权失效（而非网络抖动）：401，或响应体/消息含 refresh_token_reused / invalid_grant / token_expired
+    static bool HasAuthMarker(string s)
+    {
+        return s != null &&
+            (s.IndexOf("refresh_token_reused", StringComparison.OrdinalIgnoreCase) >= 0 ||
+             s.IndexOf("invalid_grant", StringComparison.OrdinalIgnoreCase) >= 0 ||
+             s.IndexOf("token_expired", StringComparison.OrdinalIgnoreCase) >= 0);
+    }
+
+    static bool IsAuthFail(Exception ex)
+    {
+        if (ex is ApiHttpException a)
+            return a.Status == HttpStatusCode.Unauthorized || HasAuthMarker(a.Body);
+        return HasAuthMarker(ex.Message);
+    }
+
+    static void FillUsage(UsageRow row, Dictionary<string, object> u)
+    {
+        if (u == null || !u.ContainsKey("rate_limit")) return;
+        var rl = Json.Map(u["rate_limit"]);
+        if (rl != null && rl.ContainsKey("primary_window"))
+        {
+            var w = Json.Map(rl["primary_window"]);
+            row.P5 = Json.Dec(w, "used_percent").ToString("0.##") + "%";
+            row.R5 = ResetText(Json.Long(w, "reset_after_seconds"));
+        }
+        if (rl != null && rl.ContainsKey("secondary_window"))
+        {
+            var w2 = Json.Map(rl["secondary_window"]);
+            row.P7 = Json.Dec(w2, "used_percent").ToString("0.##") + "%";
+            row.R7 = ResetText(Json.Long(w2, "reset_after_seconds"));
+        }
+    }
+
+    // 自愈：登录态被别处顶掉时，若 Codex 当前登录的正好是这个账号，直接采用其新登录态（绝不串号）
+    bool TryAdoptLiveAuth(AuthSlot slot)
+    {
+        try
+        {
+            var live = ReadAuth(LiveAuth);
+            if (live == null) return false;
+            var liveId = AccountIdOf(live);
+            if (string.IsNullOrEmpty(liveId)) return false;
+            if (!string.Equals(liveId, slot.AccountId, StringComparison.OrdinalIgnoreCase)) return false;
+            if (string.IsNullOrEmpty(Tokens(live, "refresh_token"))) return false;
+            WriteAuth(slot.AuthPath, live);
+            slot.Auth = live;
+            return true;
+        }
+        catch { return false; }
+    }
+
+    public List<UsageRow> RefreshUsage()
+    {
+        var liveId = AccountIdOf(ReadAuth(LiveAuth));
+        var rows = new List<UsageRow>();
+        foreach (var slot in LoadIndex())
+        {
+            var auth = ReadAuth(slot.AuthPath);
+            if (auth == null) continue;
+            var row = new UsageRow
+            {
+                Slot = slot.Slot,
+                Email = EmailOf(auth),
+                Plan = PlanOf(auth),
+                Active = AccountIdOf(auth) == liveId
+            };
+            bool needLogin = false;
+            try
+            {
+                slot.Auth = auth;
+                LastRefreshAuthFail = false;
+                EnsureFresh(slot);
+                if (LastRefreshAuthFail) needLogin = true;
+
+                Dictionary<string, object> u = null;
+                if (!needLogin)
+                {
+                    try { u = GetUsage(slot.Auth ?? auth); }
+                    catch (Exception exu)
+                    {
+                        if (!IsAuthFail(exu)) throw;
+                        LastRefreshAuthFail = false;
+                        if (!Refresh(slot))
+                        {
+                            if (LastRefreshAuthFail) needLogin = true;
+                            else throw;
+                        }
+                        else
+                        {
+                            LastRefreshAuthFail = false;
+                            u = GetUsage(slot.Auth ?? auth);
+                        }
+                    }
+                }
+
+                if (!needLogin)
+                {
+                    FillUsage(row, u);
+                    if (row.P5 != "…")
+                    {
+                        lastGood[row.Slot] = row;
+                        RefreshSub(slot, u);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                if (IsAuthFail(ex) || LastRefreshAuthFail) needLogin = true;
+                else
+                {
+                    if (lastGood.TryGetValue(row.Slot, out var prev))
+                    {
+                        row.P5 = prev.P5; row.P7 = prev.P7; row.R5 = prev.R5; row.R7 = prev.R7;
+                        row.Stale = true;
+                    }
+                    else { row.P5 = "—"; row.P7 = "—"; row.Err = ex.Message; }
+                }
+                LogConnFail("账号 " + row.Slot, ex);
+            }
+
+            if (needLogin && TryAdoptLiveAuth(slot))
+            {
+                needLogin = false;
+                LastRefreshAuthFail = false;
+                try
+                {
+                    EnsureFresh(slot);
+                    var u2 = GetUsage(slot.Auth);
+                    row.P5 = "…"; row.P7 = "…"; row.R5 = "-"; row.R7 = "-"; row.Err = null;
+                    FillUsage(row, u2);
+                    if (row.P5 == "…") needLogin = true;
+                    else { lastGood[row.Slot] = row; RefreshSub(slot, u2); }
+                }
+                catch (Exception ex2)
+                {
+                    if (IsAuthFail(ex2) || LastRefreshAuthFail) needLogin = true;
+                    else
+                    {
+                        if (lastGood.TryGetValue(row.Slot, out var prev2))
+                        {
+                            row.P5 = prev2.P5; row.P7 = prev2.P7; row.R5 = prev2.R5; row.R7 = prev2.R7;
+                            row.Stale = true;
+                        }
+                        else { row.P5 = "—"; row.P7 = "—"; row.Err = ex2.Message; }
+                    }
+                    LogConnFail("账号 " + row.Slot + "(自愈重试)", ex2);
+                }
+            }
+            if (needLogin)
+            {
+                row.P5 = "—"; row.P7 = "—"; row.R5 = "-"; row.R7 = "-";
+                row.Stale = false;
+                row.NeedLogin = true;
+                row.Err = string.IsNullOrEmpty(LastRefreshError) ? "登录态已失效" : LastRefreshError;
+                lastGood.Remove(row.Slot);
+            }
+            rows.Add(row);
+            row.Sub = GetSubInfo(row.Slot);
+        }
+        return rows;
+    }
+
+    // ---------- 动作 ----------
+    public void StopCodex() => Platform.StopCodex();
+    public void StartCodex() => Platform.StartCodex();
+
+    // ---------- 项目/会话归属跨账号携带 ----------
+    static Dictionary<string, object> MapOf(Dictionary<string, object> d, string key)
+        => d != null && d.TryGetValue(key, out var v) ? v as Dictionary<string, object> : null;
+
+    static List<object> ListOf(Dictionary<string, object> d, string key)
+    {
+        if (d == null || !d.TryGetValue(key, out var v)) return null;
+        return v is object[] arr ? new List<object>(arr) : null;
+    }
+
+    static void MergeInto(Dictionary<string, object> target, Dictionary<string, object> source)
+    {
+        if (target == null || source == null) return;
+        foreach (var kv in source)
+            if (!target.ContainsKey(kv.Key)) target[kv.Key] = kv.Value;
+    }
+
+    public void CarryOverProjectState(Action<string> status)
+    {
+        var statePath = Path.Combine(CodexHome, ".codex-global-state.json");
+        if (!File.Exists(statePath)) return;
+
+        Dictionary<string, object> root;
+        try { root = Json.Map(Json.Parse(File.ReadAllText(statePath, Encoding.UTF8))); }
+        catch { return; }
+        if (root == null) return;
+
+        var projects = MapOf(root, "local-projects") ?? new Dictionary<string, object>();
+        var assigns = MapOf(root, "thread-project-assignments") ?? new Dictionary<string, object>();
+        var orderList = ListOf(root, "project-order") ?? new List<object>();
+        var selected = root.ContainsKey("selected-project") ? root["selected-project"] : null;
+
+        int buckets = 0;
+        var ars = MapOf(root, "electron-account-renderer-state-v1");
+        var inactive = MapOf(ars, "inactive");
+        if (inactive != null)
+        {
+            foreach (var entry in inactive)
+            {
+                if (entry.Value is not Dictionary<string, object> bucket) continue;
+                var globals = MapOf(bucket, "globals");
+                if (globals == null) continue;
+                buckets++;
+                MergeInto(projects, MapOf(globals, "local-projects"));
+                MergeInto(assigns, MapOf(globals, "thread-project-assignments"));
+                var srcOrder = ListOf(globals, "project-order");
+                if (srcOrder != null)
+                    foreach (var o in srcOrder)
+                        if (!orderList.Contains(o)) orderList.Add(o);
+                if (selected == null && globals.ContainsKey("selected-project")) selected = globals["selected-project"];
+            }
+        }
+
+        if (buckets == 0 && projects.Count == 0) return;
+
+        root["local-projects"] = projects;
+        root["thread-project-assignments"] = assigns;
+        if (orderList.Count > 0) root["project-order"] = orderList.ToArray();
+        if (selected != null) root["selected-project"] = selected;
+
+        try
+        {
+            File.Copy(statePath, Path.Combine(Root, "global-state.prev.json"), true);
+            var text = Json.Write(root);
+            var tmp = statePath + ".tmp";
+            File.WriteAllText(tmp, text, new UTF8Encoding(false));
+            if (File.Exists(statePath)) File.Delete(statePath);
+            File.Move(tmp, statePath);
+            status?.Invoke($"已携带 {projects.Count} 个项目、{assigns.Count} 条会话归属");
+        }
+        catch { }
+    }
+
+    public string Switch(string slotName, Action<string> status)
+    {
+        var index = LoadIndex();
+        var target = index.FirstOrDefault(x => x.Slot == slotName)
+            ?? throw new Exception("找不到账号 " + slotName);
+
+        status?.Invoke("正在关闭 Codex…");
+        StopCodex();
+
+        var cur = ReadAuth(LiveAuth);
+        var curId = AccountIdOf(cur);
+        if (!string.IsNullOrEmpty(curId))
+        {
+            var owner = index.FirstOrDefault(x => x.AccountId == curId);
+            if (owner != null)
+            {
+                // 一律回写：session 里刷新过的新 token 必须先落槽，否则下一步会把新 refresh_token 顶掉
+                WriteAuth(owner.AuthPath, cur);
+                status?.Invoke("已回写 " + EmailOf(cur) + " 的登录态");
+            }
+        }
+
+        target.Auth = ReadAuth(target.AuthPath);
+        try { EnsureFresh(target); }
+        catch (Exception ex) { status?.Invoke("token 续期失败，将使用现有登录态：" + ex.Message); }
+        var email = EmailOf(target.Auth);
+
+        if (File.Exists(LiveAuth)) File.Copy(LiveAuth, Path.Combine(Root, "auth.json.prev"), true);
+
+        WriteAuth(LiveAuth, target.Auth);
+        CarryOverProjectState(status);
+        status?.Invoke("已写入 " + email + "，正在启动 Codex…");
+        StartCodex();
+        return email;
+    }
+
+    public string CollectCurrent()
+    {
+        var live = ReadAuth(LiveAuth);
+        var email = EmailOf(live);
+        if (string.IsNullOrEmpty(email)) throw new Exception("读不到当前 Codex 登录态：请先在 Codex 里用要收录的账号登录");
+        var accId = AccountIdOf(live);
+        if (!Directory.Exists(AccDir)) Directory.CreateDirectory(AccDir);
+
+        var index = LoadIndex();
+        var existing = index.FirstOrDefault(x => x.AccountId == accId);
+        if (existing != null)
+        {
+            WriteAuth(existing.AuthPath, live);
+            return "已更新 " + email + " 的登录态（槽 " + existing.Slot + "）";
+        }
+
+        var prefix = email.Split('@')[0];
+        var sb = new StringBuilder();
+        foreach (var ch in prefix)
+            sb.Append(char.IsLetterOrDigit(ch) || ch == '.' || ch == '_' || ch == '-' ? ch : '_');
+        var baseSlot = "acc-" + sb;
+        var slot = baseSlot;
+        var n = 2;
+        while (index.Any(x => x.Slot == slot)) { slot = baseSlot + "-" + n; n++; }
+
+        var path = Path.Combine(AccDir, slot + ".json");
+        WriteAuth(path, live);
+        index.Add(new AuthSlot { Slot = slot, Email = email, Plan = PlanOf(live), AccountId = accId, AuthPath = path });
+        SaveIndex(index);
+        return "已收录 " + email + "（槽 " + slot + "）";
+    }
+
+    // 添加账号第一步：存好当前登录态、清空、让 Codex 进入登录界面
+    public void StartLoginMode(Action<string> status)
+    {
+        status?.Invoke("正在关闭 Codex…");
+        StopCodex();
+
+        var cur = ReadAuth(LiveAuth);
+        var curId = AccountIdOf(cur);
+        if (!string.IsNullOrEmpty(curId))
+        {
+            var owner = LoadIndex().FirstOrDefault(x => x.AccountId == curId);
+            if (owner != null)
+            {
+                WriteAuth(owner.AuthPath, cur);
+                status?.Invoke("已回写 " + EmailOf(cur) + " 的登录态");
+            }
+        }
+
+        if (File.Exists(LiveAuth))
+        {
+            var bak = Path.Combine(Root, "auth-before-add-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".json");
+            File.Copy(LiveAuth, bak, true);
+            File.Delete(LiveAuth);
+        }
+
+        StartCodex();
+        status?.Invoke("登录态已清空，Codex 正在启动，请用要添加的账号登录");
+    }
+}

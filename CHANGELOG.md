@@ -5,6 +5,18 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-14
+
+### Added
+- **跨平台重写**：UI 层由 WinForms 迁移到 Avalonia（.NET 10），Windows 与 macOS 同一套布局、配色与交互；核心 Manager 逻辑完整保留。
+- 平台抽象层：Codex 进程关闭/启动、系统代理探测（WinINET / `scutil --proxy`）、深色标题栏按平台实现。
+- 自包含单文件发布：`scripts/publish.cmd` 一键产出 win-x64 / osx-arm64 / osx-x64，目标机器无需安装运行时。
+- 示例模式 `HYPERCODEX_MOCK=1`：虚构账号渲染，不读凭据、不发请求、动作按钮空操作，供截图与 UI 调试；`--dialog` 单开添加账号弹窗。
+
+### Changed
+- HTTP 由 `HttpWebRequest` 迁移到 `HttpClient`（保留逐路径 failover 与「服务器应答不换路」语义）；JSON 由 `JavaScriptSerializer` 迁移到 `System.Text.Json`。
+- 旧 WinForms 实现移入 `legacy/winforms/` 存档，仍可独立构建。
+
 ## [0.4.3] - 2026-12-14
 
 ### Changed

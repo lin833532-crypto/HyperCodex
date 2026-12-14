@@ -1,0 +1,72 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="HyperCodex.App"
+             RequestedThemeVariant="Dark">
+
+    <Application.Resources>
+        <!-- 自绘圆角按钮：与 WinForms UiButton 同配色同圆角，hover/press/disabled 全态 -->
+        <ControlTheme x:Key="UiButton" TargetType="Button">
+            <Setter Property="Background" Value="#21262E"/>
+            <Setter Property="Foreground" Value="#E6E9EF"/>
+            <Setter Property="BorderBrush" Value="#282E38"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="7"/>
+            <Setter Property="FontSize" Value="12.667"/>
+            <Setter Property="FontFamily" Value="Microsoft YaHei UI, PingFang SC, Noto Sans CJK SC"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="{TemplateBinding CornerRadius}">
+                        <ContentPresenter Content="{TemplateBinding Content}"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center"
+                                          Foreground="{TemplateBinding Foreground}"
+                                          FontSize="{TemplateBinding FontSize}"
+                                          FontWeight="{TemplateBinding FontWeight}"/>
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+            <Style Selector="^:pointerover">
+                <Setter Property="Background" Value="#29303A"/>
+                <Setter Property="BorderBrush" Value="#3E4856"/>
+                <Setter Property="Foreground" Value="White"/>
+            </Style>
+            <Style Selector="^:pressed">
+                <Setter Property="Background" Value="#1E232B"/>
+            </Style>
+            <Style Selector="^:disabled">
+                <Setter Property="Background" Value="#181C22"/>
+                <Setter Property="Foreground" Value="#8A92A2"/>
+                <Setter Property="BorderBrush" Value="#282E38"/>
+            </Style>
+        </ControlTheme>
+    </Application.Resources>
+
+    <Application.Styles>
+        <Fluent2Theme />
+        <Style Selector="Button">
+            <Setter Property="Theme" Value="{StaticResource UiButton}"/>
+        </Style>
+        <!-- 主按钮（切换并使用选中账号 / 弹窗收录） -->
+        <Style Selector="Button.primary">
+            <Setter Property="Background" Value="#2C7A58"/>
+            <Setter Property="Foreground" Value="#F0F6F2"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+        </Style>
+        <Style Selector="Button.primary:pointerover">
+            <Setter Property="Background" Value="#36946A"/>
+            <Setter Property="Foreground" Value="#F0F6F2"/>
+        </Style>
+        <Style Selector="Button.primary:pressed">
+            <Setter Property="Background" Value="#24684A"/>
+        </Style>
+        <Style Selector="Button.primary:disabled">
+            <Setter Property="Background" Value="#181C22"/>
+            <Setter Property="Foreground" Value="#8A92A2"/>
+        </Style>
+    </Application.Styles>
+</Application>
