@@ -176,7 +176,7 @@ Windows 上 exe 为 `winexe` 子系统，CLI 输出会自动附加到父控制�
 - **自绘表格**：`Controls/AccountList.cs` 用 `DrawingContext` 重绘，hover/选中/滚轮与旧版一致。
 - **示例模式**：`HYPERCODEX_MOCK=1` 渲染假数据；`--dialog` 单开弹窗。截图核对用 Win32 `PrintWindow`（Windows）或系统截图（macOS）。
 - **单元测试**：`dotnet test tests/HyperCodex.Core.Tests`（xUnit，覆盖 JWT 解析、JSON 助手、重置倒计时格式化、索引迁移自愈、收录与项目携带等纯逻辑；不碰网络与真实凭据）。
-- **CI**：push / PR 自动构建 + 跑测试；打 `v*` tag 自动编译三平台并创建 GitHub Release（见 `.github/workflows/ci.yml`）。
+- **CI**：push / PR 自动构建 + 跑测试；打 `v*` tag 自动编译三平台并创建 GitHub Release（见 `.github/workflows/ci.yml`）。**发版只需打 tag 推上去，不要再手动建 Release**，否则会和 CI 并发冲突。
 - 自检流程：`dotnet build` → `dotnet test` → `--debug` → mock 模式看图 → `--nogui` 拉用量 → 涉及写文件先备份再 `--switch` 实测。
 
 ## 常见问题
