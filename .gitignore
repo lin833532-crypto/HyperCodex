@@ -1,0 +1,36 @@
+# ---- Build results ----
+[Bb]in/
+[Oo]bj/
+*.exe
+*.dll
+*.pdb
+*.cache
+*.zip
+
+# ---- Visual Studio / Rider ----
+.vs/
+.idea/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# ---- Runtime data (NEVER commit credentials) ----
+accounts/
+accounts.json
+auth.json*
+settings.json
+*.prev.json
+global-state*.json
+gateway.json*
+config.toml*
+refresh-log.txt
+dpi.txt
+layout.txt
+auto.txt
+backups/
+
+# ---- OS / misc ----
+Thumbs.db
+Desktop.ini
+.DS_Store
