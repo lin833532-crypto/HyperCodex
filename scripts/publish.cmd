@@ -16,6 +16,7 @@ foreach %%R in (win-x64 osx-arm64 osx-x64) do (
     -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true ^
     -p:EnableCompressionInSingleFile=true -p:DebugType=none -p:DebugSymbols=false ^
     -o "%ROOT%\dist\%%R"
+  del /q "%ROOT%\dist\%%R\*.pdb" 2>nul
 )
 
 echo 产物在 dist\ 下：win-x64\HyperCodex.exe、osx-arm64\HyperCodex、osx-x64\HyperCodex
