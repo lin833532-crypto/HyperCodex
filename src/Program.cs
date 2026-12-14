@@ -1849,7 +1849,7 @@ public class MainForm : Form
     public MainForm(Manager m)
     {
         mgr = m;
-        Text = "HyperCodex V0.4.2";
+        Text = "HyperCodex V0.4.3";
         // 关闭 WinForms 自带的字体自动缩放：本程序自己按 DPI 等比放大，
         // 两套缩放叠加会让窗口/控件尺寸互相打架（表现为窗口异常变小）
         AutoScaleMode = AutoScaleMode.None;
@@ -1899,7 +1899,7 @@ public class MainForm : Form
 
         var hint = new Label
         {
-            Text = "V0.4.2 · 用量定时自动刷新 · 独立登录态 · 项目归属自动携带",
+            Text = "V0.4.3 · 用量定时自动刷新 · 独立登录态 · 项目归属自动携带",
             Location = new Point(86, 50),
             Size = new Size(420, 20),
             BackColor = Color.Transparent,
