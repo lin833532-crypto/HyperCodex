@@ -43,6 +43,10 @@ jobs:
           -o dist/${{ matrix.rid }}
       - name: Strip pdb
         run: rm -f dist/${{ matrix.rid }}/*.pdb
+      - name: Ensure assets
+        run: |
+          mkdir -p dist/${{ matrix.rid }}/assets
+          cp assets/app.ico assets/app-72.png dist/${{ matrix.rid }}/assets/
       - uses: actions/upload-artifact@v4
         with:
           name: hypercodex-${{ matrix.rid }}

@@ -17,6 +17,10 @@ foreach %%R in (win-x64 osx-arm64 osx-x64) do (
     -p:EnableCompressionInSingleFile=true -p:DebugType=none -p:DebugSymbols=false ^
     -o "%ROOT%\dist\%%R"
   del /q "%ROOT%\dist\%%R\*.pdb" 2>nul
+  rem 单文件 publish 偶发漏拷 Content assets：显式补齐，保证发布包图标齐全
+  if not exist "%ROOT%\dist\%%R\assets" mkdir "%ROOT%\dist\%%R\assets"
+  copy /y "%ROOT%\assets\app.ico" "%ROOT%\dist\%%R\assets\app.ico" >nul
+  copy /y "%ROOT%\assets\app-72.png" "%ROOT%\dist\%%R\assets\app-72.png" >nul
 )
 
 echo 产物在 dist\ 下：win-x64\HyperCodex.exe、osx-arm64\HyperCodex、osx-x64\HyperCodex

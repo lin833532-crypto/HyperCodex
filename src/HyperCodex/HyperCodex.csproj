@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
@@ -9,9 +9,9 @@
     <RootNamespace>HyperCodex</RootNamespace>
     <Product>HyperCodex</Product>
     <AssemblyTitle>HyperCodex</AssemblyTitle>
-    <Version>0.5.0</Version>
-    <FileVersion>0.5.0.0</FileVersion>
-    <InformationalVersion>0.5.0</InformationalVersion>
+    <Version>0.5.1</Version>
+    <FileVersion>0.5.1.0</FileVersion>
+    <InformationalVersion>0.5.1</InformationalVersion>
     <Description>Codex / ChatGPT multi-account usage manager with one-click switching (Windows + macOS)</Description>
     <NeutralLanguage>zh-CN</NeutralLanguage>
   </PropertyGroup>

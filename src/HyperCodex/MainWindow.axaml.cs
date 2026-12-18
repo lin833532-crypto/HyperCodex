@@ -23,6 +23,7 @@ public partial class MainWindow : Window
     int refreshSeconds = 60;
     volatile bool busy;
     volatile bool paused;
+    int runSeq;
     DateTime lastRefresh = DateTime.MinValue;
     DateTime busySince = DateTime.MinValue;
 
@@ -169,7 +170,7 @@ public partial class MainWindow : Window
         RefreshAsync(true);
     }
 
-    // 看门狗：定时器万一停了，这里兜底，保证窗口可见时数据不会一直停着
+    // 看门狗：定时器万一停了或某轮刷新挂死，这里兜底，保证窗口可见时数据不会一直停着
     void StartWatchdog()
     {
         if (watchdog != null) return;
@@ -177,9 +178,14 @@ public partial class MainWindow : Window
         watchdog.Tick += (s, e) =>
         {
             if (WindowState == WindowState.Minimized) return;
-            if (busy || paused) return;
-            double age = lastRefresh == DateTime.MinValue ? 0 : (DateTime.Now - lastRefresh).TotalSeconds;
-            if (age > refreshSeconds * 2 + 30) RefreshAsync(true);
+            if (RefreshPolicy.BusyStuck(busy, busySince, DateTime.Now))
+            {
+                runSeq++;   // 作废挂死那轮：其收尾回调不再改状态
+                busy = false;
+                busySince = DateTime.MinValue;
+                BtnRefresh.IsEnabled = true;
+            }
+            if (RefreshPolicy.StaleIdle(busy, paused, lastRefresh, refreshSeconds, DateTime.Now)) RefreshAsync(true);
         };
         watchdog.Start();
     }
@@ -266,12 +272,12 @@ public partial class MainWindow : Window
             ApplyRows(MockRows(), isAuto);
             return;
         }
-        // 卡死自愈：超过 300 秒还 busy 说明那次刷新已经废了
-        if (busy && busySince != DateTime.MinValue && (DateTime.Now - busySince).TotalSeconds > 300)
-            busy = false;
+        // 卡死自愈：超过硬上限还 busy 说明那次刷新已经废了，作废并重开
+        if (RefreshPolicy.BusyStuck(busy, busySince, DateTime.Now)) { runSeq++; busy = false; }
         if (busy || (paused && !force)) return;
         busy = true;
         busySince = DateTime.Now;
+        int id = ++runSeq;
         if (!isAuto) SetStatus("正在查询各账号用量…");
         BtnRefresh.IsEnabled = false;
 
@@ -284,6 +290,7 @@ public partial class MainWindow : Window
 
             Dispatcher.UIThread.Post(() =>
             {
+                if (id != runSeq) return;   // 已被看门狗作废的轮次：不碰状态
                 busy = false;
                 busySince = DateTime.MinValue;
                 BtnRefresh.IsEnabled = true;

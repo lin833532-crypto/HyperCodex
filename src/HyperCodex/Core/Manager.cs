@@ -299,7 +299,27 @@ public class Manager
         return hc;
     }
 
+    // 丢弃某路径缓存的 HttpClient（含其连接池）：被边缘封锁/握手失败的长连接不能继续复用。
+    // Dispose 会取消该客户端上仍在飞的请求，顺带解救挂死的刷新线程。
+    void Recycle(Conn c)
+    {
+        if (clients.TryGetValue(c, out var hc))
+        {
+            clients.Remove(c);
+            try { hc.Dispose(); } catch { }
+        }
+    }
+
+    // 边缘拦截页（Cloudflare 等）：4xx/5xx 且响应体是 HTML。与业务 JSON 错误（401 等）区分开。
+    public static bool IsEdgeBlock(HttpStatusCode status, string body)
+    {
+        if ((int)status < 400) return false;
+        var t = (body ?? "").TrimStart();
+        return t.StartsWith("<", StringComparison.OrdinalIgnoreCase);
+    }
+
     // 发送并自动 failover；build 按候选路径构造请求。服务器应答(4xx/5xx)不换路径，抛 ApiHttpException。
+    // 例外：边缘拦截页(HTML body)先丢弃该路径连接池、同路径重建重试一次；传输层失败(SSL/超时)丢弃连接池后换路径。
     HttpResponseMessage SendWithFailover(Func<Conn, HttpRequestMessage> build, int timeoutMs)
     {
         var list = DiscoverConns();
@@ -309,28 +329,44 @@ public class Manager
         Exception last = null;
         foreach (var c in ordered)
         {
-            try
+            for (int attempt = 0; ; attempt++)
             {
-                using var req = build(c);
-                using var cts = new CancellationTokenSource(timeoutMs);
-                var resp = ClientFor(c).Send(req, cts.Token);
-                if (!resp.IsSuccessStatusCode)
+                try
                 {
-                    var body = "";
-                    try { body = resp.Content.ReadAsStringAsync().GetAwaiter().GetResult(); } catch { }
-                    var status = resp.StatusCode;
-                    resp.Dispose();
-                    preferred = c; LastConnLabel = c.Label;   // 路径本身是通的
-                    throw new ApiHttpException(status, body);
+                    using var req = build(c);
+                    using var cts = new CancellationTokenSource(timeoutMs);
+                    var resp = ClientFor(c).Send(req, cts.Token);
+                    if (!resp.IsSuccessStatusCode)
+                    {
+                        var body = "";
+                        try
+                        {
+                            using var bcts = new CancellationTokenSource(10000);
+                            body = resp.Content.ReadAsStringAsync(bcts.Token).GetAwaiter().GetResult();
+                        }
+                        catch { }
+                        var status = resp.StatusCode;
+                        resp.Dispose();
+                        if (attempt == 0 && IsEdgeBlock(status, body))
+                        {
+                            LogConnFail(c.Label, new Exception("HTTP " + (int)status + " 边缘拦截页，重建连接重试"));
+                            Recycle(c);
+                            continue;   // 同路径新连接重试一次，仍不换路径
+                        }
+                        preferred = c; LastConnLabel = c.Label;   // 路径本身是通的
+                        throw new ApiHttpException(status, body);
+                    }
+                    preferred = c; LastConnLabel = c.Label;
+                    return resp;
                 }
-                preferred = c; LastConnLabel = c.Label;
-                return resp;
-            }
-            catch (ApiHttpException) { throw; }   // 服务器应答：不切换
-            catch (Exception ex)
-            {
-                last = ex;
-                LogConnFail(c.Label, ex);
+                catch (ApiHttpException) { throw; }   // 服务器应答：不切换
+                catch (Exception ex)
+                {
+                    last = ex;
+                    LogConnFail(c.Label, ex);
+                    Recycle(c);   // 传输层失败：丢弃可能被污染的连接池
+                    break;        // 换下一条路径
+                }
             }
         }
         connCacheAt = DateTime.MinValue;   // 全失败：下次重新探测
@@ -357,9 +393,15 @@ public class Manager
         req.Headers.TryAddWithoutValidation("Accept", "application/json");
     }
 
-    static string ReadBody(HttpResponseMessage resp)
+    // 响应体读取必须有界：HttpClient.Timeout 为 Infinite，裸 ReadAsStringAsync 遇"头到身停"会永久挂死刷新线程。
+    static string ReadBody(HttpResponseMessage resp, int timeoutMs = 15000)
     {
-        using (resp) return resp.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+        using (resp)
+        using (var cts = new CancellationTokenSource(timeoutMs))
+        {
+            try { return resp.Content.ReadAsStringAsync(cts.Token).GetAwaiter().GetResult(); }
+            catch (OperationCanceledException) { throw new TimeoutException("响应体读取超时(" + timeoutMs + "ms)"); }
+        }
     }
 
     // 续期拿到新 token 后：若该账号就是 Codex 当前登录的账号，必须同步写回 auth.json，避免 token 链互顶。

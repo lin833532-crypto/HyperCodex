@@ -5,6 +5,17 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.1] - 2026-12-18
+
+### Fixed
+- **响应体读取加超时**（成功体 15s、错误页体 10s）：修复"响应头到达但响应体停滞"时刷新线程永久挂死、自动刷新停摆、界面时间戳冻结的问题（2026-12-18 双机故障根因）。
+- **边缘拦截页自愈**：4xx/5xx 且响应体为 HTML（Cloudflare 拦截页等）时，丢弃该路径缓存的 HttpClient 连接池、同路径新建连接重试一次；仍失败才抛错且不换路径。修复长连接钉住被封锁出口后持续 403 的问题。
+- **传输层失败丢弃连接池**：SSL 握手失败/超时等传输错误先 Recycle 该路径客户端再 failover，避免污染的连接池被后续周期复用。
+- **刷新看门狗加强**：单轮硬上限 180s（原 300s 且仅在新刷新入口检查）；轮次序号守卫使被作废轮次的收尾回调不再改状态；看门狗在 busy 粘滞时主动作废并重开，界面不再冻结。
+
+### Added
+- `Core/RefreshPolicy.cs`：看门狗/粘滞判定纯逻辑；`Manager.IsEdgeBlock`：边缘拦截页分类。两者均带单元测试（SelfHealTests）。
+
 ## [0.5.0] - 2026-12-14
 
 ### Added
