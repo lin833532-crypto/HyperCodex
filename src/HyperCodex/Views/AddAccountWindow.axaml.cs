@@ -1,6 +1,8 @@
 using System;
+using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Threading;
 using HyperCodex.Core;
 
 namespace HyperCodex.Views;
@@ -18,11 +20,23 @@ public partial class AddAccountWindow : Window
         ClientSize = new Size(660, 388);
         Hint.Text = mock ? "示例模式：按钮不执行真实操作" : "登录态文件：" + mgr.LiveAuth;
 
-        BtnStart.Click += (s, e) =>
+        // 关停 Codex 需要约 1.5 秒，放后台线程执行，弹窗不冻结、提示文字随进度刷新
+        BtnStart.Click += async (s, e) =>
         {
             if (mock) { Hint.Text = "示例模式：不执行真实操作"; return; }
-            try { mgr.StartLoginMode(t => Hint.Text = t); }
+            BtnStart.IsEnabled = false;
+            BtnFinish.IsEnabled = false;
+            Hint.Text = "正在关闭 Codex…";
+            try
+            {
+                await Task.Run(() => mgr.StartLoginMode(t => Dispatcher.UIThread.Post(() => Hint.Text = t)));
+            }
             catch (Exception ex) { Hint.Text = "启动失败：" + ex.Message; }
+            finally
+            {
+                BtnStart.IsEnabled = true;
+                BtnFinish.IsEnabled = true;
+            }
         };
         BtnFinish.Click += (s, e) =>
         {

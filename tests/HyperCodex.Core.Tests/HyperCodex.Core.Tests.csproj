@@ -19,5 +19,6 @@
     <Compile Include="..\..\src\HyperCodex\Core\Manager.cs" Link="Core\Manager.cs" />
     <Compile Include="..\..\src\HyperCodex\Core\Platform.cs" Link="Core\Platform.cs" />
     <Compile Include="..\..\src\HyperCodex\Core\RefreshPolicy.cs" Link="Core\RefreshPolicy.cs" />
+    <Compile Include="..\..\src\HyperCodex\Core\SingleInstance.cs" Link="Core\SingleInstance.cs" />
   </ItemGroup>
 </Project>

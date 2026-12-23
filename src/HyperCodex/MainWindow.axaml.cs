@@ -23,7 +23,10 @@ public partial class MainWindow : Window
     int refreshSeconds = 60;
     volatile bool busy;
     volatile bool paused;
+    volatile bool switching;        // 切换账号流程进行中（后台线程执行 Manager.Switch，界面不冻结）
     volatile bool pendingRefresh;   // 忙时收到的强制刷新请求（收录/切换后）：等当前轮结束立刻补一轮，不丢请求
+    volatile bool pendingCollect;   // 忙时点的「收录当前登录的账号」：本轮结束后自动执行
+    string pendingSwitchSlot;       // 忙时点的「切换并使用选中账号」：本轮结束后自动执行
     int runSeq;
     DateTime lastRefresh = DateTime.MinValue;
     DateTime busySince = DateTime.MinValue;
@@ -65,47 +68,20 @@ public partial class MainWindow : Window
             try { mgr.StartCodex(); SetStatus("已请求启动 Codex"); }
             catch (Exception ex) { SetStatus("启动失败：" + ex.Message); }
         };
-        BtnCollect.Click += (s, e) =>
-        {
-            if (IsMock) { SetStatus("示例模式：不执行真实操作"); return; }
-            paused = true;
-            try
-            {
-                var msg = mgr.CollectCurrent();
-                SetStatus(msg);
-                RefreshAsync(false, true);
-            }
-            catch (Exception ex)
-            {
-                SetStatus("收录失败：" + ex.Message);
-                _ = Dialogs.Alert(this, "收录失败", ex.Message);
-            }
-            finally { paused = false; }
-        };
+        BtnCollect.Click += (s, e) => DoCollect();
         BtnSwitch.Click += (s, e) =>
         {
             if (IsMock) { SetStatus("示例模式：不执行真实操作"); return; }
             var row = List.SelectedRow;
             if (row == null) { SetStatus("请先在列表里选中一个账号"); return; }
-            if (busy) { SetStatus("正在刷新用量，等这次刷新完再切换"); return; }
-            paused = true;
-            try
+            if (switching) return;
+            if (busy || pendingCollect)
             {
-                BtnSwitch.IsEnabled = false;
-                var email = mgr.Switch(row.Slot, SetStatus);
-                SetStatus("已切换到 " + email + "，Codex 正在启动");
+                pendingSwitchSlot = row.Slot;
+                SetStatus("正在刷新用量，本轮结束后自动切换到 " + row.Email + "…");
+                return;
             }
-            catch (Exception ex)
-            {
-                SetStatus("切换失败：" + ex.Message);
-                _ = Dialogs.Alert(this, "切换失败", ex.Message);
-            }
-            finally
-            {
-                BtnSwitch.IsEnabled = true;
-                paused = false;
-                RefreshAsync(false, true);
-            }
+            _ = BeginSwitchAsync(row.Slot);
         };
 
         Opened += (s, e) =>
@@ -116,6 +92,90 @@ public partial class MainWindow : Window
             RefreshAsync(false);
         };
         Activated += (s, e) => MaybeRefreshOnOpen();
+    }
+
+    // 收录当前登录的账号；若正好有一轮刷新在跑，排队等本轮结束自动执行（不再让用户白等 60 秒）
+    void DoCollect()
+    {
+        if (IsMock) { SetStatus("示例模式：不执行真实操作"); return; }
+        if (busy || switching)
+        {
+            pendingCollect = true;
+            SetStatus("正在刷新用量，本轮结束后自动收录当前登录的账号…");
+            return;
+        }
+        paused = true;
+        try
+        {
+            var msg = mgr.CollectCurrent();
+            SetStatus(msg);
+            RefreshAsync(false, true);
+        }
+        catch (Exception ex)
+        {
+            SetStatus("收录失败：" + ex.Message);
+            _ = Dialogs.Alert(this, "收录失败", ex.Message);
+        }
+        finally { paused = false; }
+    }
+
+    // 切换账号：关停 Codex、回写登录态、写 auth.json、携带项目归属、重启 Codex 都在后台线程做，
+    // 避免关进程的 1.5 秒 + token 续期网络请求把窗口卡成「未响应」。
+    async Task BeginSwitchAsync(string slot)
+    {
+        if (switching) return;
+        switching = true;
+        paused = true;
+        BtnSwitch.IsEnabled = false;
+        BtnRefresh.IsEnabled = false;
+        BtnCollect.IsEnabled = false;
+        BtnAdd.IsEnabled = false;
+        try
+        {
+            SetStatus("正在切换账号…");
+            var email = await Task.Run(() => mgr.Switch(slot, s => Dispatcher.UIThread.Post(() => SetStatus(s))));
+            SetStatus("已切换到 " + email + "，Codex 正在启动");
+        }
+        catch (Exception ex)
+        {
+            SetStatus("切换失败：" + ex.Message);
+            await Dialogs.Alert(this, "切换失败", ex.Message);
+        }
+        finally
+        {
+            switching = false;
+            BtnSwitch.IsEnabled = true;
+            BtnRefresh.IsEnabled = true;
+            BtnCollect.IsEnabled = true;
+            BtnAdd.IsEnabled = true;
+            paused = false;
+            RefreshAsync(false, true);
+        }
+    }
+
+    // 轮次收尾后统一处理排队中的用户操作（切换 > 收录 > 强制刷新）
+    void RunPendingAfterRound()
+    {
+        var ps = pendingSwitchSlot;
+        pendingSwitchSlot = null;
+        if (ps != null)
+        {
+            pendingRefresh = false;
+            _ = BeginSwitchAsync(ps);
+            return;
+        }
+        if (pendingCollect)
+        {
+            pendingCollect = false;
+            pendingRefresh = false;
+            DoCollect();
+            return;
+        }
+        if (pendingRefresh)
+        {
+            pendingRefresh = false;
+            RefreshAsync(false, true);
+        }
     }
 
     async Task PickCodexHome()
@@ -138,7 +198,7 @@ public partial class MainWindow : Window
         mgr.SetCodexHome(picked);
         PathLabel.Text = "Codex 目录：" + mgr.CodexHome + "  (点击更改)";
         SetStatus("已指定 Codex 数据目录");
-        RefreshAsync(false);
+        RefreshAsync(false, true);
     }
 
     // 按账号数量决定表格卡片与窗口高度：2 行起步，最多 5 行，更多在表格内滚动
@@ -154,6 +214,7 @@ public partial class MainWindow : Window
         BtnCollect.SetValue(Canvas.TopProperty, btnY);
         BtnOpen.SetValue(Canvas.TopProperty, btnY);
         BtnSwitch.SetValue(Canvas.TopProperty, btnY);
+        AddHintBox.SetValue(Canvas.TopProperty, btnY);
 
         Divider.SetValue(Canvas.TopProperty, btnY + 54);
         StatusBox.SetValue(Canvas.TopProperty, btnY + 66);
@@ -185,7 +246,7 @@ public partial class MainWindow : Window
                 busy = false;
                 busySince = DateTime.MinValue;
                 BtnRefresh.IsEnabled = true;
-                if (pendingRefresh) { pendingRefresh = false; RefreshAsync(false, true); }
+                RunPendingAfterRound();
             }
             if (RefreshPolicy.StaleIdle(busy, paused, lastRefresh, refreshSeconds, DateTime.Now)) RefreshAsync(true);
         };
@@ -198,7 +259,11 @@ public partial class MainWindow : Window
         catch (Exception ex) { SetStatus("操作失败：" + ex.Message); }
     }
 
-    void SetStatus(string text) => StatusLabel.Text = text;
+    void SetStatus(string text)
+    {
+        StatusLabel.Text = text;
+        ToolTip.SetTip(StatusLabel, text);   // 状态栏窄时悬停可看全文
+    }
 
     // 用量分档：0 充足(<70)、1 偏高(70~90)、2 告急(90~100)、3 已用尽(≥99.5)、-1 无数据
     static int Level(double pct)
@@ -300,7 +365,7 @@ public partial class MainWindow : Window
                 BtnRefresh.IsEnabled = true;
                 if (rows == null) SetStatus("刷新失败：" + err);
                 else { lastRefresh = DateTime.Now; ApplyRows(rows, isAuto); }
-                if (pendingRefresh) { pendingRefresh = false; RefreshAsync(false, true); }
+                RunPendingAfterRound();
             });
         });
     }
@@ -452,16 +517,25 @@ public partial class MainWindow : Window
             if (r.NeedLogin)
             {
                 needLoginEmails += (needLoginEmails.Length == 0 ? "" : "、") + r.Email;
-                var reason = string.IsNullOrEmpty(r.Err) ? "登录态已失效" : r.Err;
+                var reason = string.IsNullOrEmpty(r.Err) ? "登录态已失效，需重新登录" : r.Err;
                 if (!needLoginReasons.Contains(reason))
                     needLoginReasons += (needLoginReasons.Length == 0 ? "" : "；") + reason;
             }
         }
+        string now = DateTime.Now.ToString("HH:mm:ss");
         if (needLoginEmails.Length > 0)
-            SetStatus("登录态已失效：" + needLoginEmails + " —— " + needLoginReasons + "。请在 Codex 里重新登录该账号，再点「收录当前登录的账号」");
+            SetStatus("登录态失效：" + needLoginEmails + " —— " + needLoginReasons + "。在 Codex 里重新登录后，点「收录当前登录的账号」即可恢复");
         else if (anyStale)
-            SetStatus("网络异常，部分账号暂不可刷新，已保留上次数据，稍后自动重试 · " + DateTime.Now.ToString("HH:mm:ss") + connTail);
+            SetStatus("网络异常：部分账号暂不可刷新，稍后自动重试 · " + now + connTail);
+        else if (active == null)
+        {
+            // 全部账号都能刷新、但没有一行标「使用中」：说明 Codex 当前登录的不是已收录账号
+            if (File.Exists(mgr.LiveAuth))
+                SetStatus("当前 Codex 登录的账号不在列表里，点「收录当前登录的账号」即可加入 · " + now);
+            else
+                SetStatus("当前 Codex 未登录，登录后点「收录当前登录的账号」即可加入 · " + now);
+        }
         else
-            SetStatus((isAuto ? "已自动刷新 · " : "用量已刷新 · ") + DateTime.Now.ToString("HH:mm:ss") + " · 每 " + refreshSeconds + " 秒自动刷新" + connTail);
+            SetStatus((isAuto ? "已自动刷新 · " : "用量已刷新 · ") + now + " · 每 " + refreshSeconds + " 秒自动刷新" + connTail);
     }
 }

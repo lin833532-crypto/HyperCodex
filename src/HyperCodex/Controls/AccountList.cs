@@ -92,6 +92,7 @@ public class AccountList : Control
 
     public override void Render(DrawingContext ctx)
     {
+        Clamp();   // 行数变少/窗口变矮后，滚动位置不能停在内容之外（否则整表空白）
         double w = Bounds.Width, h = Bounds.Height;
         ctx.FillRectangle(UiTheme.SurfaceB, new Rect(0, 0, w, h));
 

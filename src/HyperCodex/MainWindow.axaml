@@ -2,7 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:ctl="using:HyperCodex.Controls"
         x:Class="HyperCodex.Views.MainWindow"
-        Title="HyperCodex V0.5.2"
+        Title="HyperCodex V0.5.3"
         Width="1056" Height="400"
         CanResize="False"
         WindowStartupLocation="CenterScreen"
@@ -20,7 +20,7 @@
                                Foreground="#E6E9EF" VerticalAlignment="Center"/>
                 </Border>
                 <Border Canvas.Left="86" Canvas.Top="50" Width="420" Height="20">
-                    <TextBlock Text="V0.5.2 · 用量定时自动刷新 · 独立登录态 · 项目归属自动携带"
+                    <TextBlock Text="V0.5.3 · 用量定时自动刷新 · 独立登录态 · 项目归属自动携带"
                                FontSize="12" Foreground="#8A92A2" VerticalAlignment="Center"/>
                 </Border>
                 <Border x:Name="CurrentPill" Canvas.Left="674" Canvas.Top="30" Width="340" Height="32"
@@ -45,13 +45,20 @@
         <Button x:Name="BtnOpen" Canvas.Left="458" Canvas.Top="300" Width="118" Height="38" Content="打开 Codex"/>
         <Button x:Name="BtnSwitch" Classes="primary" Canvas.Left="828" Canvas.Top="300" Width="210" Height="38" Content="切换并使用选中账号"/>
 
+        <!-- 添加账号提醒（位置随按钮行在 LayoutFor 里同步） -->
+        <Border x:Name="AddHintBox" Canvas.Left="584" Canvas.Top="300" Width="236" Height="38">
+            <TextBlock x:Name="AddHint" Text="请勿在 Codex 内点退出登录，&#x0a;否则旧账号会话会被吊销"
+                       FontSize="11.33" Foreground="#C9A45C" TextWrapping="Wrap"
+                       VerticalAlignment="Center" LineHeight="15"/>
+        </Border>
+
         <!-- 底部 -->
         <Border x:Name="Divider" Canvas.Left="18" Canvas.Top="352" Width="1020" Height="1" Background="#282E38"/>
-        <Border x:Name="StatusBox" Canvas.Left="18" Canvas.Top="364" Width="420" Height="22">
+        <Border x:Name="StatusBox" Canvas.Left="18" Canvas.Top="364" Width="540" Height="22">
             <TextBlock x:Name="StatusLabel" Text="就绪" FontSize="12" Foreground="#8A92A2"
                        VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
         </Border>
-        <Border x:Name="PathBox" Canvas.Left="568" Canvas.Top="364" Width="470" Height="22" Cursor="Hand">
+        <Border x:Name="PathBox" Canvas.Left="574" Canvas.Top="364" Width="464" Height="22" Cursor="Hand">
             <TextBlock x:Name="PathLabel" FontSize="12" Foreground="#76ACCD"
                        VerticalAlignment="Center" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis"/>
         </Border>

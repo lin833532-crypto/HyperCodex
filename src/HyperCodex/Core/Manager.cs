@@ -104,8 +104,8 @@ public class Manager
         var text = Json.Write(obj);
         var tmp = path + ".tmp";
         File.WriteAllText(tmp, text, new UTF8Encoding(false));
-        if (File.Exists(path)) File.Delete(path);
-        File.Move(tmp, path);
+        // 覆盖式原子替换：不再先删再移，避免中途崩溃把原文件弄丢
+        File.Move(tmp, path, true);
     }
 
     public List<AuthSlot> LoadIndex()
@@ -439,7 +439,13 @@ public class Manager
                 return req;
             }, 30000));
             var d = Json.Map(Json.Parse(respText));
-            if (d == null || !d.ContainsKey("access_token")) return false;
+            if (d == null || !d.ContainsKey("access_token"))
+            {
+                LastRefreshError = "续期响应异常（缺少 access_token）";
+                LastRefreshException = null;
+                LastRefreshAuthFail = false;
+                return false;
+            }
             SetTokens(auth, "access_token", Json.Str(d, "access_token"));
             if (d.ContainsKey("refresh_token") && d["refresh_token"] != null)
                 SetTokens(auth, "refresh_token", Json.Str(d, "refresh_token"));
@@ -454,6 +460,7 @@ public class Manager
         catch (Exception ex)
         {
             LastRefreshError = ex.Message;
+            LastRefreshException = ex;
             LastRefreshAuthFail = IsAuthFail(ex);
             return false;
         }
@@ -484,8 +491,9 @@ public class Manager
             var rc = Json.Map(usage["rate_limit_reset_credits"]);
             if (rc != null)
             {
-                si.Cards = (int)Json.Long(rc, "available_count");
-                si.CardsUsable = (int)Json.Long(rc, "applicable_available_count");
+                // 只在字段确实存在时覆盖，避免接口局部缺字段把已知数量冲成 0
+                if (rc.ContainsKey("available_count")) si.Cards = (int)Json.Long(rc, "available_count");
+                if (rc.ContainsKey("applicable_available_count")) si.CardsUsable = (int)Json.Long(rc, "applicable_available_count");
             }
         }
 
@@ -504,13 +512,10 @@ public class Manager
             var accId = Tokens(slot.Auth, "account_id");
             Dictionary<string, object> entry = null;
             if (!string.IsNullOrEmpty(accId) && accounts.ContainsKey(accId)) entry = Json.Map(accounts[accId]);
-            if (entry == null)
+            // 兜底只在「只有一个账号」时启用，多账号时绝不猜，防止把别的账号的到期时间显示到本行
+            if (entry == null && accounts.Count == 1)
             {
-                foreach (var kv in accounts)
-                {
-                    var e = Json.Map(kv.Value);
-                    if (e != null && e.ContainsKey("entitlement")) { entry = e; break; }
-                }
+                foreach (var kv in accounts) { entry = Json.Map(kv.Value); break; }
             }
             var ent = entry != null && entry.ContainsKey("entitlement") ? Json.Map(entry["entitlement"]) : null;
             var las = entry != null && entry.ContainsKey("last_active_subscription") ? Json.Map(entry["last_active_subscription"]) : null;
@@ -603,6 +608,7 @@ public class Manager
     }
     readonly Dictionary<string, UsageRow> lastGood = new();
     public string LastRefreshError;
+    public Exception LastRefreshException;
     public bool LastRefreshAuthFail;
 
     // 鉴权失效（而非网络抖动）：401，或响应体/消息含已知的令牌错误码。
@@ -632,12 +638,12 @@ public class Manager
         var s = message ?? "";
         if (HasText(s, "refresh_token_invalidated") || HasText(s, "token_revoked") ||
             HasText(s, "session has ended") || HasText(s, "invalidated oauth token"))
-            return "会话已被结束（在 Codex 里点「退出登录」会触发）";
+            return "会话已被结束，需重新登录";
         if (HasText(s, "refresh_token_reused"))
-            return "刷新令牌冲突（两台机器共用了同一份登录态）";
+            return "刷新令牌冲突，需重新登录";
         if (HasText(s, "token_expired") || HasText(s, "invalid_grant"))
-            return "登录态已过期";
-        return "登录态已失效";
+            return "登录态已过期，需重新登录";
+        return "登录态已失效，需重新登录";
     }
 
     static void FillUsage(UsageRow row, Dictionary<string, object> u)
@@ -676,6 +682,12 @@ public class Manager
         catch { return false; }
     }
 
+    static void CopyGood(UsageRow row, UsageRow prev)
+    {
+        row.P5 = prev.P5; row.P7 = prev.P7; row.R5 = prev.R5; row.R7 = prev.R7;
+        row.Stale = true;
+    }
+
     public List<UsageRow> RefreshUsage()
     {
         var liveId = AccountIdOf(ReadAuth(LiveAuth));
@@ -692,12 +704,28 @@ public class Manager
                 Active = AccountIdOf(auth) == liveId
             };
             bool needLogin = false;
+            string authErrMsg = null;
+            // 每个槽独立重置失败上下文：上一槽的报错不能串到本槽的提示里（v0.5.3 修复）
+            LastRefreshError = null;
+            LastRefreshException = null;
+            LastRefreshAuthFail = false;
+
+            void MarkAuthFail(Exception ex)
+            {
+                needLogin = true;
+                authErrMsg = LastRefreshAuthFail && !string.IsNullOrEmpty(LastRefreshError) ? LastRefreshError : ex.Message;
+            }
+            void MarkNetworkFail(Exception ex)
+            {
+                if (lastGood.TryGetValue(row.Slot, out var prev)) CopyGood(row, prev);
+                else { row.P5 = "—"; row.P7 = "—"; row.Stale = true; row.Err = ex.Message; }
+            }
+
             try
             {
                 slot.Auth = auth;
-                LastRefreshAuthFail = false;
                 EnsureFresh(slot);
-                if (LastRefreshAuthFail) needLogin = true;
+                if (LastRefreshAuthFail) MarkAuthFail(LastRefreshException ?? new Exception(LastRefreshError));
 
                 Dictionary<string, object> u = null;
                 if (!needLogin)
@@ -706,11 +734,12 @@ public class Manager
                     catch (Exception exu)
                     {
                         if (!IsAuthFail(exu)) throw;
-                        LastRefreshAuthFail = false;
+                        // 用量接口 401：先续期再重试。续期若因网络失败而不是鉴权失败，按「网络异常」处理，不能误报成需重新登录
+                        LastRefreshAuthFail = false; LastRefreshError = null; LastRefreshException = null;
                         if (!Refresh(slot))
                         {
-                            if (LastRefreshAuthFail) needLogin = true;
-                            else throw;
+                            if (LastRefreshAuthFail) MarkAuthFail(exu);
+                            else throw LastRefreshException ?? exu;
                         }
                         else
                         {
@@ -728,48 +757,41 @@ public class Manager
                         lastGood[row.Slot] = row;
                         RefreshSub(slot, u);
                     }
+                    else
+                    {
+                        row.Err = "用量接口未返回额度数据";
+                    }
                 }
             }
             catch (Exception ex)
             {
-                if (IsAuthFail(ex) || LastRefreshAuthFail) needLogin = true;
-                else
-                {
-                    if (lastGood.TryGetValue(row.Slot, out var prev))
-                    {
-                        row.P5 = prev.P5; row.P7 = prev.P7; row.R5 = prev.R5; row.R7 = prev.R7;
-                        row.Stale = true;
-                    }
-                    else { row.P5 = "—"; row.P7 = "—"; row.Err = ex.Message; }
-                }
+                if (IsAuthFail(ex) || LastRefreshAuthFail) MarkAuthFail(ex);
+                else MarkNetworkFail(ex);
                 LogConnFail("账号 " + row.Slot, ex);
             }
 
+            // 自愈：登录态被别处顶掉时，若 Codex 当前登录的正好是这个账号，直接采用其新登录态（绝不串号）
             if (needLogin && TryAdoptLiveAuth(slot))
             {
                 needLogin = false;
-                LastRefreshAuthFail = false;
+                LastRefreshAuthFail = false; LastRefreshError = null; LastRefreshException = null;
                 try
                 {
                     EnsureFresh(slot);
-                    var u2 = GetUsage(slot.Auth);
-                    row.P5 = "…"; row.P7 = "…"; row.R5 = "-"; row.R7 = "-"; row.Err = null;
-                    FillUsage(row, u2);
-                    if (row.P5 == "…") needLogin = true;
-                    else { lastGood[row.Slot] = row; RefreshSub(slot, u2); }
+                    if (LastRefreshAuthFail) MarkAuthFail(LastRefreshException ?? new Exception(LastRefreshError));
+                    if (!needLogin)
+                    {
+                        var u2 = GetUsage(slot.Auth);
+                        row.P5 = "…"; row.P7 = "…"; row.R5 = "-"; row.R7 = "-"; row.Err = null; row.NeedLogin = false;
+                        FillUsage(row, u2);
+                        if (row.P5 != "…") { lastGood[row.Slot] = row; RefreshSub(slot, u2); }
+                        else row.Err = "用量接口未返回额度数据";
+                    }
                 }
                 catch (Exception ex2)
                 {
-                    if (IsAuthFail(ex2) || LastRefreshAuthFail) needLogin = true;
-                    else
-                    {
-                        if (lastGood.TryGetValue(row.Slot, out var prev2))
-                        {
-                            row.P5 = prev2.P5; row.P7 = prev2.P7; row.R5 = prev2.R5; row.R7 = prev2.R7;
-                            row.Stale = true;
-                        }
-                        else { row.P5 = "—"; row.P7 = "—"; row.Err = ex2.Message; }
-                    }
+                    if (IsAuthFail(ex2) || LastRefreshAuthFail) MarkAuthFail(ex2);
+                    else MarkNetworkFail(ex2);
                     LogConnFail("账号 " + row.Slot + "(自愈重试)", ex2);
                 }
             }
@@ -778,7 +800,7 @@ public class Manager
                 row.P5 = "—"; row.P7 = "—"; row.R5 = "-"; row.R7 = "-";
                 row.Stale = false;
                 row.NeedLogin = true;
-                row.Err = AuthFailReason(LastRefreshError);
+                row.Err = AuthFailReason(authErrMsg);
                 lastGood.Remove(row.Slot);
             }
             rows.Add(row);
@@ -870,6 +892,11 @@ public class Manager
         var target = index.FirstOrDefault(x => x.Slot == slotName)
             ?? throw new Exception("找不到账号 " + slotName);
 
+        // 先校验目标槽的登录态文件再动 Codex：文件缺失/损坏时直接报错，绝不把空内容写进 auth.json
+        var targetAuth = ReadAuth(target.AuthPath);
+        if (targetAuth == null || string.IsNullOrEmpty(Tokens(targetAuth, "refresh_token")))
+            throw new Exception("账号 " + (target.Email ?? slotName) + " 的登录态文件不存在或已损坏，请先在 Codex 里重新登录它，再点「收录当前登录的账号」更新");
+
         status?.Invoke("正在关闭 Codex…");
         StopCodex();
 
@@ -886,7 +913,7 @@ public class Manager
             }
         }
 
-        target.Auth = ReadAuth(target.AuthPath);
+        target.Auth = targetAuth;
         try { EnsureFresh(target); }
         catch (Exception ex) { status?.Invoke("token 续期失败，将使用现有登录态：" + ex.Message); }
         var email = EmailOf(target.Auth);
@@ -909,10 +936,22 @@ public class Manager
         if (!Directory.Exists(AccDir)) Directory.CreateDirectory(AccDir);
 
         var index = LoadIndex();
-        var existing = index.FirstOrDefault(x => x.AccountId == accId);
+        // account_id 为空时不能按空值匹配（会把两个都没有 account_id 的账号错并成一个槽），退而按邮箱匹配
+        var existing = !string.IsNullOrEmpty(accId) ? index.FirstOrDefault(x => x.AccountId == accId) : null;
+        if (existing == null && string.IsNullOrEmpty(accId) && !string.IsNullOrEmpty(email))
+            existing = index.FirstOrDefault(x => string.Equals(x.Email, email, StringComparison.OrdinalIgnoreCase));
         if (existing != null)
         {
+            bool dirty = false;
+            var localPath = string.IsNullOrEmpty(existing.Slot) ? existing.AuthPath : Path.Combine(AccDir, existing.Slot + ".json");
+            if (existing.AuthPath != localPath) { existing.AuthPath = localPath; dirty = true; }
+            if (!string.IsNullOrEmpty(accId) && existing.AccountId != accId) { existing.AccountId = accId; dirty = true; }
+            if (!string.IsNullOrEmpty(email) && existing.Email != email) { existing.Email = email; dirty = true; }
+            var plan = PlanOf(live);
+            if (!string.IsNullOrEmpty(plan) && existing.Plan != plan) { existing.Plan = plan; dirty = true; }
+            if (string.IsNullOrEmpty(existing.AuthPath)) throw new Exception("槽 " + existing.Slot + " 缺少 auth_path，无法写入登录态");
             WriteAuth(existing.AuthPath, live);
+            if (dirty) SaveIndex(index);
             return "已更新 " + email + " 的登录态（槽 " + existing.Slot + "）";
         }
 
@@ -955,9 +994,23 @@ public class Manager
             var bak = Path.Combine(Root, "auth-before-add-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".json");
             File.Copy(LiveAuth, bak, true);
             File.Delete(LiveAuth);
+            PruneOldBackups(5);
         }
 
         StartCodex();
         status?.Invoke("登录态已清空，Codex 正在启动，请用要添加的账号登录（请勿在 Codex 里点「退出登录」）");
+    }
+
+    // 添加账号时的登录态备份只保留最近几份，避免目录里越积越多
+    void PruneOldBackups(int keep)
+    {
+        try
+        {
+            var files = Directory.GetFiles(Root, "auth-before-add-*.json");
+            if (files.Length <= keep) return;
+            Array.Sort(files, (a, b) => File.GetLastWriteTimeUtc(b).CompareTo(File.GetLastWriteTimeUtc(a)));
+            for (int i = keep; i < files.Length; i++) { try { File.Delete(files[i]); } catch { } }
+        }
+        catch { }
     }
 }
