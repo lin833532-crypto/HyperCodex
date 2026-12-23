@@ -21,4 +21,7 @@ public static class RefreshPolicy
         if (lastRefresh == DateTime.MinValue) return false;
         return (now - lastRefresh).TotalSeconds > refreshSeconds * 2 + 30;
     }
+
+    // 强制刷新（收录/切换完成后立刻刷新）撞上进行中的一轮：必须排队到本轮收尾后补刷，不能静默丢弃（否则要白等一个刷新周期）。
+    public static bool QueueForce(bool busy, bool force) => busy && force;
 }

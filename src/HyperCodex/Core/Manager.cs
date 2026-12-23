@@ -605,20 +605,39 @@ public class Manager
     public string LastRefreshError;
     public bool LastRefreshAuthFail;
 
-    // 鉴权失效（而非网络抖动）：401，或响应体/消息含 refresh_token_reused / invalid_grant / token_expired
+    // 鉴权失效（而非网络抖动）：401，或响应体/消息含已知的令牌错误码。
+    // refresh_token_invalidated / token_revoked：会话被服务端结束（Codex 内"退出登录"会触发）；reused：令牌链冲突。
     static bool HasAuthMarker(string s)
     {
         return s != null &&
             (s.IndexOf("refresh_token_reused", StringComparison.OrdinalIgnoreCase) >= 0 ||
+             s.IndexOf("refresh_token_invalidated", StringComparison.OrdinalIgnoreCase) >= 0 ||
+             s.IndexOf("token_revoked", StringComparison.OrdinalIgnoreCase) >= 0 ||
              s.IndexOf("invalid_grant", StringComparison.OrdinalIgnoreCase) >= 0 ||
              s.IndexOf("token_expired", StringComparison.OrdinalIgnoreCase) >= 0);
     }
 
-    static bool IsAuthFail(Exception ex)
+    public static bool IsAuthFail(Exception ex)
     {
         if (ex is ApiHttpException a)
             return a.Status == HttpStatusCode.Unauthorized || HasAuthMarker(a.Body);
         return HasAuthMarker(ex.Message);
+    }
+
+    static bool HasText(string s, string sub) => s != null && s.IndexOf(sub, StringComparison.OrdinalIgnoreCase) >= 0;
+
+    // 把鉴权失败的技术响应归类成给用户看的一句原因（与网络异常文案区分开）。
+    public static string AuthFailReason(string message)
+    {
+        var s = message ?? "";
+        if (HasText(s, "refresh_token_invalidated") || HasText(s, "token_revoked") ||
+            HasText(s, "session has ended") || HasText(s, "invalidated oauth token"))
+            return "会话已被结束（在 Codex 里点「退出登录」会触发）";
+        if (HasText(s, "refresh_token_reused"))
+            return "刷新令牌冲突（两台机器共用了同一份登录态）";
+        if (HasText(s, "token_expired") || HasText(s, "invalid_grant"))
+            return "登录态已过期";
+        return "登录态已失效";
     }
 
     static void FillUsage(UsageRow row, Dictionary<string, object> u)
@@ -759,7 +778,7 @@ public class Manager
                 row.P5 = "—"; row.P7 = "—"; row.R5 = "-"; row.R7 = "-";
                 row.Stale = false;
                 row.NeedLogin = true;
-                row.Err = string.IsNullOrEmpty(LastRefreshError) ? "登录态已失效" : LastRefreshError;
+                row.Err = AuthFailReason(LastRefreshError);
                 lastGood.Remove(row.Slot);
             }
             rows.Add(row);
@@ -939,6 +958,6 @@ public class Manager
         }
 
         StartCodex();
-        status?.Invoke("登录态已清空，Codex 正在启动，请用要添加的账号登录");
+        status?.Invoke("登录态已清空，Codex 正在启动，请用要添加的账号登录（请勿在 Codex 里点「退出登录」）");
     }
 }

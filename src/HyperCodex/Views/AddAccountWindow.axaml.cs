@@ -15,7 +15,7 @@ public partial class AddAccountWindow : Window
     {
         mgr = m;
         InitializeComponent();
-        ClientSize = new Size(660, 356);
+        ClientSize = new Size(660, 388);
         Hint.Text = mock ? "示例模式：按钮不执行真实操作" : "登录态文件：" + mgr.LiveAuth;
 
         BtnStart.Click += (s, e) =>
@@ -34,7 +34,7 @@ public partial class AddAccountWindow : Window
 
         Opened += (s, e) =>
         {
-            ClientSize = new Size(660, 356);
+            ClientSize = new Size(660, 388);
             WindowsChrome.DarkTitleBar(this);
         };
     }

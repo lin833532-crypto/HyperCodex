@@ -23,6 +23,7 @@ public partial class MainWindow : Window
     int refreshSeconds = 60;
     volatile bool busy;
     volatile bool paused;
+    volatile bool pendingRefresh;   // 忙时收到的强制刷新请求（收录/切换后）：等当前轮结束立刻补一轮，不丢请求
     int runSeq;
     DateTime lastRefresh = DateTime.MinValue;
     DateTime busySince = DateTime.MinValue;
@@ -184,6 +185,7 @@ public partial class MainWindow : Window
                 busy = false;
                 busySince = DateTime.MinValue;
                 BtnRefresh.IsEnabled = true;
+                if (pendingRefresh) { pendingRefresh = false; RefreshAsync(false, true); }
             }
             if (RefreshPolicy.StaleIdle(busy, paused, lastRefresh, refreshSeconds, DateTime.Now)) RefreshAsync(true);
         };
@@ -274,7 +276,9 @@ public partial class MainWindow : Window
         }
         // 卡死自愈：超过硬上限还 busy 说明那次刷新已经废了，作废并重开
         if (RefreshPolicy.BusyStuck(busy, busySince, DateTime.Now)) { runSeq++; busy = false; }
-        if (busy || (paused && !force)) return;
+        if (busy) { if (RefreshPolicy.QueueForce(busy, force)) pendingRefresh = true; return; }   // 忙时强制刷新排队，等当前轮收尾立刻补上
+        if (paused && !force) return;
+        pendingRefresh = false;
         busy = true;
         busySince = DateTime.Now;
         int id = ++runSeq;
@@ -294,9 +298,9 @@ public partial class MainWindow : Window
                 busy = false;
                 busySince = DateTime.MinValue;
                 BtnRefresh.IsEnabled = true;
-                if (rows == null) { SetStatus("刷新失败：" + err); return; }
-                lastRefresh = DateTime.Now;
-                ApplyRows(rows, isAuto);
+                if (rows == null) SetStatus("刷新失败：" + err);
+                else { lastRefresh = DateTime.Now; ApplyRows(rows, isAuto); }
+                if (pendingRefresh) { pendingRefresh = false; RefreshAsync(false, true); }
             });
         });
     }
@@ -364,7 +368,7 @@ public partial class MainWindow : Window
             row.U7 = p7 < 0 ? -1 : Math.Max(0, 100 - p7);
 
             if (r.NeedLogin) row.State = "● 需重新登录";
-            else if (r.Stale) row.State = "● 暂不可刷新";
+            else if (r.Stale) row.State = "● 网络异常";
             else if (r.Err != null) row.State = "● 查询失败";
             else if (worst == 3)
             {
@@ -441,15 +445,22 @@ public partial class MainWindow : Window
         string connTail = string.IsNullOrEmpty(mgr.LastConnLabel) ? "" : " · 连接:" + mgr.LastConnLabel;
         bool anyStale = false;
         string needLoginEmails = "";
+        string needLoginReasons = "";
         foreach (var r in rows)
         {
             if (r.Stale) anyStale = true;
-            if (r.NeedLogin) needLoginEmails += (needLoginEmails.Length == 0 ? "" : "、") + r.Email;
+            if (r.NeedLogin)
+            {
+                needLoginEmails += (needLoginEmails.Length == 0 ? "" : "、") + r.Email;
+                var reason = string.IsNullOrEmpty(r.Err) ? "登录态已失效" : r.Err;
+                if (!needLoginReasons.Contains(reason))
+                    needLoginReasons += (needLoginReasons.Length == 0 ? "" : "；") + reason;
+            }
         }
         if (needLoginEmails.Length > 0)
-            SetStatus("登录态已失效：" + needLoginEmails + "。请在 Codex 里重新登录该账号，再点「收录当前登录的账号」");
+            SetStatus("登录态已失效：" + needLoginEmails + " —— " + needLoginReasons + "。请在 Codex 里重新登录该账号，再点「收录当前登录的账号」");
         else if (anyStale)
-            SetStatus("部分账号暂不可刷新，已保留上次数据 · " + DateTime.Now.ToString("HH:mm:ss") + connTail);
+            SetStatus("网络异常，部分账号暂不可刷新，已保留上次数据，稍后自动重试 · " + DateTime.Now.ToString("HH:mm:ss") + connTail);
         else
             SetStatus((isAuto ? "已自动刷新 · " : "用量已刷新 · ") + DateTime.Now.ToString("HH:mm:ss") + " · 每 " + refreshSeconds + " 秒自动刷新" + connTail);
     }

@@ -5,6 +5,13 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.2] - 2026-12-24
+
+### Fixed
+- **收录 / 切换后立即刷新不再被丢弃**：若点击时恰好有一轮自动刷新在跑，之前的强制刷新请求会被静默忽略，界面要等下一次 60 秒定时刷新才出现新账号行。现在强制刷新会排队（`RefreshPolicy.QueueForce`），当前轮收尾后立刻补刷一轮；看门狗作废挂死轮次时同样会补上排队请求。
+- **鉴权失效与网络异常文案分开**：`Manager.AuthFailReason` 把 401 / 令牌错误码归类为可读原因——`refresh_token_invalidated` / `token_revoked` 显示「会话已被结束（在 Codex 里点『退出登录』会触发）」；`refresh_token_reused` 显示「刷新令牌冲突」；过期/其他 401 各有文案。网络失败行状态改为「● 网络异常」并提示稍后自动重试，不再与登录态失效混为一谈。`HasAuthMarker` 补齐 `refresh_token_invalidated` / `token_revoked` 两个标记。
+- **添加账号引导**：弹窗明确提示「只从这里进入登录页，不要在 Codex 里点『退出登录』——否则旧账号会话会被服务端吊销」，开始登录后的状态提示同步补上这一句。
+
 ## [0.5.1] - 2026-12-18
 
 ### Fixed
