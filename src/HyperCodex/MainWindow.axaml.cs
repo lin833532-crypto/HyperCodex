@@ -24,6 +24,7 @@ public partial class MainWindow : Window
     volatile bool busy;
     volatile bool paused;
     volatile bool switching;        // 切换账号流程进行中（后台线程执行 Manager.Switch，界面不冻结）
+    volatile bool collecting;       // 收录当前登录账号流程进行中（可能自动重启 Codex 应用侧边栏布局）
     volatile bool pendingRefresh;   // 忙时收到的强制刷新请求（收录/切换后）：等当前轮结束立刻补一轮，不丢请求
     volatile bool pendingCollect;   // 忙时点的「收录当前登录的账号」：本轮结束后自动执行
     string pendingSwitchSlot;       // 忙时点的「切换并使用选中账号」：本轮结束后自动执行
@@ -75,10 +76,10 @@ public partial class MainWindow : Window
             var row = List.SelectedRow;
             if (row == null) { SetStatus("请先在列表里选中一个账号"); return; }
             if (switching) return;
-            if (busy || pendingCollect)
+            if (busy || pendingCollect || collecting)
             {
                 pendingSwitchSlot = row.Slot;
-                SetStatus("正在刷新用量，本轮结束后自动切换到 " + row.Email + "…");
+                SetStatus((collecting ? "正在收录账号" : "正在刷新用量") + "，完成后自动切换到 " + row.Email + "…");
                 return;
             }
             _ = BeginSwitchAsync(row.Slot);
@@ -94,29 +95,46 @@ public partial class MainWindow : Window
         Activated += (s, e) => MaybeRefreshOnOpen();
     }
 
-    // 收录当前登录的账号；若正好有一轮刷新在跑，排队等本轮结束自动执行（不再让用户白等 60 秒）
+    // 收录当前登录的账号；若正好有一轮刷新/切换在跑，排队等当前操作结束自动执行（不再让用户白等 60 秒）
+    // 新账号收录后可能自动重启一次 Codex 以应用侧边栏布局，因此放到后台线程执行，避免界面冻结。
     void DoCollect()
     {
         if (IsMock) { SetStatus("示例模式：不执行真实操作"); return; }
+        if (collecting) return;
         if (busy || switching)
         {
             pendingCollect = true;
-            SetStatus("正在刷新用量，本轮结束后自动收录当前登录的账号…");
+            SetStatus(switching ? "正在切换账号，完成后自动收录当前登录的账号…" : "正在刷新用量，本轮结束后自动收录当前登录的账号…");
             return;
         }
+        collecting = true;
         paused = true;
-        try
+        BtnCollect.IsEnabled = false;
+        SetStatus("正在收录当前登录的账号…");
+        Task.Run(() =>
         {
-            var msg = mgr.CollectCurrent();
-            SetStatus(msg);
-            RefreshAsync(false, true);
-        }
-        catch (Exception ex)
-        {
-            SetStatus("收录失败：" + ex.Message);
-            _ = Dialogs.Alert(this, "收录失败", ex.Message);
-        }
-        finally { paused = false; }
+            string res = null;
+            string err = null;
+            try { res = mgr.CollectCurrent(s => Dispatcher.UIThread.Post(() => SetStatus(s))); }
+            catch (Exception ex) { err = ex.Message; }
+            Dispatcher.UIThread.Post(() =>
+            {
+                collecting = false;
+                paused = false;
+                BtnCollect.IsEnabled = true;
+                if (err != null)
+                {
+                    SetStatus("收录失败：" + err);
+                    _ = Dialogs.Alert(this, "收录失败", err);
+                }
+                else
+                {
+                    SetStatus(res);
+                    if (pendingSwitchSlot != null) RunPendingAfterRound();
+                    else RefreshAsync(false, true);
+                }
+            });
+        });
     }
 
     // 切换账号：关停 Codex、回写登录态、写 auth.json、携带项目归属、重启 Codex 都在后台线程做，
@@ -134,7 +152,8 @@ public partial class MainWindow : Window
         {
             SetStatus("正在切换账号…");
             var email = await Task.Run(() => mgr.Switch(slot, s => Dispatcher.UIThread.Post(() => SetStatus(s))));
-            SetStatus("已切换到 " + email + "，Codex 正在启动");
+            var note = string.IsNullOrEmpty(mgr.LastSwitchNote) ? "" : " · " + mgr.LastSwitchNote;
+            SetStatus("已切换到 " + email + "，Codex 正在启动" + note);
         }
         catch (Exception ex)
         {

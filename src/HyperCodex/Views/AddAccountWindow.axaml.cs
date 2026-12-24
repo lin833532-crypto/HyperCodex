@@ -38,11 +38,23 @@ public partial class AddAccountWindow : Window
                 BtnFinish.IsEnabled = true;
             }
         };
-        BtnFinish.Click += (s, e) =>
+        BtnFinish.Click += async (s, e) =>
         {
             if (mock) { Hint.Text = "示例模式：不执行真实操作"; return; }
-            try { Close(mgr.CollectCurrent()); }
-            catch (Exception ex) { Hint.Text = "收录失败：" + ex.Message; }
+            BtnStart.IsEnabled = false;
+            BtnFinish.IsEnabled = false;
+            Hint.Text = "正在收录当前登录的账号…";
+            try
+            {
+                var msg = await Task.Run(() => mgr.CollectCurrent(t => Dispatcher.UIThread.Post(() => Hint.Text = t)));
+                Close(msg);
+            }
+            catch (Exception ex)
+            {
+                Hint.Text = "收录失败：" + ex.Message;
+                BtnStart.IsEnabled = true;
+                BtnFinish.IsEnabled = true;
+            }
         };
         BtnCancel.Click += (s, e) => Close(null);
 

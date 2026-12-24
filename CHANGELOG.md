@@ -5,6 +5,16 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.4] - 2026-12-24
+
+### Added
+- **本机会话布局继承（侧边栏分类布局）**：内置 `Core/SidebarLayoutSync.cs`，直接读写本机 Codex 的 `.codex-global-state.sqlite`，引入 `Microsoft.Data.Sqlite`。只搬运侧边栏布局，不碰会话内容、分类关系与项目归属（仍由 Codex 自己维护）。
+  - **切换账号**：关闭 Codex 后立即读取当前账号最新的侧边栏布局（自定义分类 `sidebar-custom-sections-v3` + 6 项侧边栏视图偏好），在目标账号启动前移植过去；保留目标已有同身份分类的 UUID、清理已删除分类并维护 `appServerDeletedSectionIds`、重映射 `sectionOrder`/`threadHostIds`、缺失的偏好键同步删除。每次切换都以切换前的实际布局为准，手动调整分类后无需额外同步操作。
+  - **目标账号本机无 profile**：启动 Codex 后等待其首次加载并生成 profile，再写入布局并自动重载一次 Codex，无需用户手动重启。
+  - **新增账号**：开始登录时先记录当前电脑最新布局到 `sidebar-pending-layout.json`；新账号登录后点「收录账号」时自动移植布局并重载 Codex，首次进入即可正确显示。主界面收录改为后台线程执行，不冻结界面。
+  - **目标账号已有 profile 的普通切换**：布局在启动前写完，直接启动即生效，不额外重启。
+  - 所有操作限定在当前设备的 Codex 本地数据；台式机与笔记本各自维护独立布局，不依赖独立 `CodexSidebarSync`、Python 脚本或后台同步任务。
+
 ## [0.5.3] - 2026-12-24
 
 ### Fixed
