@@ -17,7 +17,7 @@ public partial class AddAccountWindow : Window
     {
         mgr = m;
         InitializeComponent();
-        ClientSize = new Size(660, 388);
+        ClientSize = new Size(660, 416);
         Hint.Text = mock ? "示例模式：按钮不执行真实操作" : "登录态文件：" + mgr.LiveAuth;
 
         // 关停 Codex 需要约 1.5 秒，放后台线程执行，弹窗不冻结、提示文字随进度刷新
@@ -60,7 +60,7 @@ public partial class AddAccountWindow : Window
 
         Opened += (s, e) =>
         {
-            ClientSize = new Size(660, 388);
+            ClientSize = new Size(660, 416);
             WindowsChrome.DarkTitleBar(this);
         };
     }

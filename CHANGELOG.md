@@ -5,6 +5,17 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.5] - 2026-12-25
+
+### Changed
+- **默认停用侧边栏布局继承（严格设备隔离修复）**：审查当前 Codex 桌面版（26.1218.6710.0）确认，本机 `sidebar-custom-sections-v3` 与 app-server `thread_sections` 会被客户端自动导入账号级云端分区（`account-section-import` / `account-section-host-import` → `updateAccountUserSidebarSections`，受服务端 gate `4211000314` 控制），再由其他设备通过 `getAccountUserSidebarSections` 读取；当前版本不提供受支持的纯本地隔离机制。
+- `SidebarLayoutSync` 仅保留停用说明：`InheritanceEnabled = false`。`Manager.Switch` / `StartLoginMode` / `CollectCurrent` 不再读取或写入 `.codex-global-state.sqlite` 的 `sidebar-custom-sections-v3` 与侧边栏视图偏好，不再创建/使用 `sidebar-pending-layout.json`、`sidebar-layout.cache.json`，也不会为了应用布局自动重启 Codex。
+- 移除不再需要的 `Microsoft.Data.Sqlite` 依赖；保留既有本地会话、项目、本地分区与账号侧分区，不自动删除或覆盖任何已有分区。
+- 主界面副标题、添加账号弹窗与 README 明确标注「侧边栏布局继承已停用」及原因（Codex 会把本机分区同步到账号云端，无法保证设备隔离）。
+
+### Tests
+- 新增 `SidebarLayoutV055Tests`：验证默认停用与原因说明；切换/已有账号/旧缓存/旧 pending/收录新账号/开始登录均不触碰侧边栏数据库、不创建待继承缓存、不自动重启，也不应用旧缓存。
+
 ## [0.5.4] - 2026-12-24
 
 ### Added

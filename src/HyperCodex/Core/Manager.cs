@@ -45,7 +45,7 @@ public class Manager
     public string CodexHome;
     public string LiveAuth => Path.Combine(CodexHome, "auth.json");
     public readonly IPlatform Platform;
-    // 最近一次切换后的侧边栏布局处理结果（供界面/CLI 在收尾提示里展示）
+    // 最近一次切换后的提示（供界面/CLI 在收尾提示里展示）
     public string LastSwitchNote = "";
 
     public Manager(string root, IPlatform platform = null)
@@ -54,8 +54,6 @@ public class Manager
         Platform = platform ?? PlatformFactory.Create();
         CodexHome = ResolveCodexHome();
     }
-
-    SidebarLayoutSync SidebarSync => new SidebarLayoutSync(CodexHome, Root);
 
     // 自动探测 Codex 数据目录：settings.json 手动指定 > 环境变量 CODEX_HOME > ~/.codex
     public string ResolveCodexHome()
@@ -890,44 +888,6 @@ public class Manager
         catch { }
     }
 
-    // 等目标账号的 Codex profile 出现在本地 SQLite（账号首次在本机加载时由 Codex 创建）
-    static bool WaitForProfile(SidebarLayoutSync sidebar, string accountId, int timeoutMs)
-    {
-        var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
-        while (true)
-        {
-            if (sidebar.HasProfileForAccount(accountId)) return true;
-            if (DateTime.UtcNow >= deadline) return false;
-            Thread.Sleep(400);
-        }
-    }
-
-    // 目标 profile 在启动前还不存在时：等 Codex 首次加载账号后写入布局，再自动重启一次让侧边栏真正按布局显示
-    bool ApplyLayoutAfterTargetLoads(SidebarLayoutSync sidebar, string accountId, SidebarLayoutSnapshot layout, Action<string> status)
-    {
-        if (layout == null || !layout.HasSections || string.IsNullOrEmpty(accountId) || !sidebar.HasDatabase) return false;
-        if (!sidebar.HasProfileForAccount(accountId))
-        {
-            status?.Invoke("正在等待 Codex 首次加载目标账号…");
-            if (!WaitForProfile(sidebar, accountId, 20000))
-            {
-                status?.Invoke("未检测到目标账号的 Codex 配置，侧边栏布局将在下次切换时继承");
-                return false;
-            }
-        }
-        status?.Invoke("正在重新加载 Codex 以应用侧边栏布局…");
-        StopCodex();
-        var ok = sidebar.TryApply(accountId, layout, true, out var err);
-        StartCodex();
-        if (ok)
-        {
-            status?.Invoke($"已继承侧边栏布局（{layout.SectionCount} 个分类）并重新加载 Codex");
-            return true;
-        }
-        status?.Invoke("侧边栏布局未能应用：" + err);
-        return false;
-    }
-
     public string Switch(string slotName, Action<string> status)
     {
         LastSwitchNote = "";
@@ -945,11 +905,6 @@ public class Manager
 
         var cur = ReadAuth(LiveAuth);
         var curId = AccountIdOf(cur);
-
-        // 关闭 Codex 等它把设置落盘后，立刻读取当前账号最新的侧边栏布局（每次切换都以此刻实际布局为准）
-        SidebarLayoutSnapshot layout = null;
-        var sidebar = SidebarSync;
-        try { layout = sidebar.CaptureCurrent(curId); } catch { }
 
         if (!string.IsNullOrEmpty(curId))
         {
@@ -972,34 +927,11 @@ public class Manager
         WriteAuth(LiveAuth, target.Auth);
         CarryOverProjectState(status);
 
-        var targetId = AccountIdOf(target.Auth);
-        bool layoutPending = false;
-        if (layout != null && layout.HasSections && !string.IsNullOrEmpty(targetId) && sidebar.HasDatabase)
-        {
-            if (!sidebar.HasProfileForAccount(targetId))
-            {
-                layoutPending = true;
-                status?.Invoke("目标账号将首次在本机加载，启动 Codex 后会自动继承侧边栏布局");
-            }
-            else if (sidebar.TryApply(targetId, layout, true, out var lerr))
-            {
-                LastSwitchNote = "侧边栏布局已继承";
-                status?.Invoke($"已继承侧边栏布局（{layout.SectionCount} 个分类）");
-            }
-            else
-            {
-                status?.Invoke("侧边栏布局未能应用：" + lerr);
-            }
-        }
-
+        // 侧边栏布局继承自 v0.5.5 起停用：不再读写 Codex 的 sidebar-custom-sections-v3 与侧边栏视图偏好。
+        // 原因：Codex 会把本机分区自动导入账号云端，无法保证不同电脑之间的设备隔离。
+        LastSwitchNote = SidebarLayoutSync.DisabledNote;
         status?.Invoke("已写入 " + email + "，正在启动 Codex…");
         StartCodex();
-
-        if (layoutPending)
-        {
-            if (ApplyLayoutAfterTargetLoads(sidebar, targetId, layout, status))
-                LastSwitchNote = "侧边栏布局已继承并已自动重新加载 Codex";
-        }
         return email;
     }
 
@@ -1047,27 +979,8 @@ public class Manager
         index.Add(new AuthSlot { Slot = slot, Email = email, Plan = PlanOf(live), AccountId = accId, AuthPath = path });
         SaveIndex(index);
 
-        var msg = "已收录 " + email + "（槽 " + slot + "）";
-        // 新账号：继承添加前记录的当前电脑侧边栏布局，并自动重启 Codex 让首次展示就正确
-        if (!string.IsNullOrEmpty(accId))
-        {
-            try
-            {
-                var sidebar = SidebarSync;
-                if (sidebar.HasDatabase)
-                {
-                    var layout = sidebar.LoadPending() ?? sidebar.CaptureBestAvailable(accId);
-                    if (layout != null && layout.HasSections &&
-                        ApplyLayoutAfterTargetLoads(sidebar, accId, layout, status))
-                    {
-                        sidebar.ClearPending();
-                        msg += "；已继承侧边栏布局（" + layout.SectionCount + " 个分类）并自动重新加载 Codex";
-                    }
-                }
-            }
-            catch (Exception ex) { status?.Invoke("侧边栏布局继承跳过：" + ex.Message); }
-        }
-        return msg;
+        // v0.5.5：仅收录账号，不改动 Codex 的侧边栏分区，也不自动重启 Codex。
+        return "已收录 " + email + "（槽 " + slot + "）";
     }
 
     // 添加账号第一步：存好当前登录态、清空、让 Codex 进入登录界面
@@ -1078,21 +991,6 @@ public class Manager
 
         var cur = ReadAuth(LiveAuth);
         var curId = AccountIdOf(cur);
-
-        // 清空登录态之前，先记下当前电脑最新的侧边栏布局；等新账号登录并收录时移植过去
-        var sidebar = SidebarSync;
-        bool layoutSaved = false;
-        try
-        {
-            var layout = sidebar.CaptureCurrent(curId);
-            if (layout != null && layout.HasSections && sidebar.HasDatabase)
-            {
-                sidebar.SavePending(layout);
-                layoutSaved = true;
-                status?.Invoke($"已记录当前侧边栏布局（{layout.SectionCount} 个分类）");
-            }
-        }
-        catch { }
 
         if (!string.IsNullOrEmpty(curId))
         {
@@ -1113,9 +1011,7 @@ public class Manager
         }
 
         StartCodex();
-        status?.Invoke(layoutSaved
-            ? "登录态已清空，Codex 正在启动，请用要添加的账号登录（请勿在 Codex 里点「退出登录」；新账号收录后会自动继承当前侧边栏布局）"
-            : "登录态已清空，Codex 正在启动，请用要添加的账号登录（请勿在 Codex 里点「退出登录」）");
+        status?.Invoke("登录态已清空，Codex 正在启动，请用要添加的账号登录（请勿在 Codex 里点「退出登录」）");
     }
 
     // 添加账号时的登录态备份只保留最近几份，避免目录里越积越多

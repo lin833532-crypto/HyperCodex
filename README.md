@@ -4,7 +4,7 @@
 
 > Codex（ChatGPT 订阅账号）多账号用量管理与一键切换 · **Windows + macOS** 桌面小工具
 
-**一次只登一个号，看得到每个号的实时用量，用完了手动切下一个号。** 只改 `~/.codex/auth.json` 和 Codex 的本地界面状态（项目归属、侧边栏布局），不碰任何会话内容——切号后历史对话照旧在、分类与顺序也照旧。
+**一次只登一个号，看得到每个号的实时用量，用完了手动切下一个号。** 只改 `~/.codex/auth.json` 和 Codex 的本地界面状态（项目归属），不碰任何会话内容——切号后历史对话照旧在、项目归属也照旧。
 
 ![主界面](assets/screenshot.png)
 
@@ -14,7 +14,7 @@
 
 - **用量总览**：5 小时 / 7 天两个窗口的余量（电池式，越用越短）、重置倒计时、会员到期时间、重置卡数量与最近到期时间
 - **一键切换**：自动关闭并重启 Codex，携带项目列表与会话归属，切号后侧边栏不空
-- **侧边栏布局继承（v0.5.4）**：切号前读取当前账号最新的自定义分类、顺序与视图偏好，目标账号启动前自动应用；每次切换都以切换前的实际布局为准，手动调整分类后无需任何额外同步操作。新增账号也会继承当前电脑的布局，并自动重新加载 Codex 让首次进入就正确显示。内置实现（`Core/SidebarLayoutSync.cs`），只读写本机 Codex 的 `.codex-global-state.sqlite`，不依赖外部同步脚本或后台任务，两台电脑各自独立
+- **侧边栏布局继承已停用（v0.5.5）**：Codex 桌面版会把本机 `sidebar-custom-sections-v3` 与 app-server 自定义分区自动导入账号级云端分区（`account-section-import` / `account-section-host-import`，受服务端 gate 控制），当前版本没有受支持的纯本地自定义分区机制。HyperCodex 无法保证「同一台电脑共享布局，但不同电脑绝不传播分区名、顺序、项目路径与会话归属」，因此默认停用布局继承，不再读写 Codex 的侧边栏数据库，也不再自动重载 Codex。已有会话、项目、现有本地分区与账号侧分区均保留不动
 - **操作不卡界面、不用干等**：切换 / 开始登录 / 收录账号在后台线程执行；刷新进行中点「切换」或「收录」会自动排队，本轮结束立刻执行，不会白等 60 秒
 - **单实例保护**：重复双击 exe 只会唤起已打开的窗口，不会出现两个进程并发轮换同一批令牌把会话顶掉
 - **账号收录**：三步引导添加新账号；也可不打断当前登录、原地快照刷新已有账号
@@ -54,7 +54,7 @@ macOS 首次运行如被 Gatekeeper 拦截：右键 → 打开，或 `xattr -d c
 1. 点 **「添加账号」**：
    - **① 开始登录** → 程序关掉 Codex、备份并清空当前登录态，再拉起 Codex；
    - **② 在 Codex 里用要添加的账号完成登录**；
-   - **③ 点「我已登录，收录账号」** → 该账号进入列表；同时自动继承当前电脑的侧边栏布局并重新加载 Codex，首次进入即可正常显示。
+   - **③ 点「我已登录，收录账号」** → 该账号进入列表；不改动 Codex 的会话和侧边栏分区，也不自动重启 Codex。
 2. 加第二个号就再来一遍（会自动清空上一个号的登录态）。
 3. 日常：选中要用的号 → **「切换并使用选中账号」**。
 
@@ -125,7 +125,7 @@ Windows 上 exe 为 `winexe` 子系统，CLI 输出会自动附加到父控制�
 - 账号凭据只存在程序目录 `accounts/acc-*.json`（`auth.json` 快照），**绝不写入账号密码**，只处理 OAuth 登录态。
 - `settings.json` 里不要放任何 token / 密码。
 - 切换/添加时自动生成 `auth.json.prev`、`auth-before-add-<时间>.json` 备份。
-- 会话数据（`~/.codex/sessions`、`thread_history_1.sqlite` 等）**只读**，不删除、不改写、不迁移。侧边栏布局继承只修改本机 `.codex-global-state.sqlite` 中当前账号的 `sidebar-custom-sections-v3` 与侧边栏视图偏好，用于把已有布局应用到目标账号；会话内容、分类关系、项目归属仍由 Codex 自己维护。
+- 会话数据（`~/.codex/sessions`、`thread_history_1.sqlite` 等）**只读**，不删除、不改写、不迁移。v0.5.5 起侧边栏布局继承已停用：HyperCodex 不再读写 `.codex-global-state.sqlite` 中的 `sidebar-custom-sections-v3` 与侧边栏视图偏好；已有本地分区、账号侧分区、会话内容和项目归属均保留原状。跨设备隔离无法由 HyperCodex 保证，原因是当前 Codex 客户端自身会把本地分区自动同步到账号云端。
 - **`accounts/*.json` 不可跨机器复制**：同一条 refresh token 链两地共用会互相刷废。多机请各自走「添加账号」拿独立 token 链。额度是账号级、存在服务端的，多机看到同一份用量属正常。
 
 ## 技术要点
@@ -137,8 +137,9 @@ Windows 上 exe 为 `winexe` 子系统，CLI 输出会自动附加到父控制�
 3. 目标槽 token 剩余 <300s 则续期并回存
 4. 备份 `auth.json` → 写入目标账号
 5. 携带项目与会话归属（`CarryOverProjectState`）：Codex 把项目列表/会话归属按账号分桶存在 `.codex-global-state.json`，切号时把各桶并回顶层，避免侧边栏变空
-6. 移植侧边栏布局（`SidebarLayoutSync`）：关闭 Codex 后从当前账号的 profile 读取最新的 `sidebar-custom-sections-v3` 与 6 项侧边栏视图偏好，写入目标账号 profile（保留目标已有同身份分类的 UUID、清理已删除分类、重映射 `sectionOrder` 与 `threadHostIds`）；目标账号本机无 profile 时会在启动后等待 Codex 建出 profile，再自动应用并重载一次
-7. 启动 Codex
+6. 启动 Codex
+
+> v0.5.5 起不再执行侧边栏布局移植：`SidebarLayoutSync` 仅保留停用说明，切换/添加/收录都不会读写 Codex 的 `sidebar-custom-sections-v3` 或侧边栏视图偏好，也不会为了应用布局自动重启 Codex。
 
 ### 平台抽象（`Core/Platform.cs`）
 
@@ -173,7 +174,7 @@ Windows 上 exe 为 `winexe` 子系统，CLI 输出会自动附加到父控制�
 | `GetUsage()` / `RefreshUsage()` | 拉用量、汇总成 UsageRow |
 | `SendWithFailover()` | 连接协商 + 失败换路（服务器 4xx/5xx 不换路） |
 | `Switch()` / `CarryOverProjectState()` | 切换账号 / 携带项目状态 |
-| `SidebarLayoutSync` | 读取当前账号最新侧边栏布局并移植到目标账号（含新增账号继承） |
+| `SidebarLayoutSync` | 侧边栏布局继承默认停用（当前 Codex 会把本机分区同步到账号云端，无法保证设备隔离） |
 | `CollectCurrent()` / `StartLoginMode()` | 收录当前登录 / 添加账号第一步 |
 
 ## 开发指南
@@ -195,10 +196,13 @@ A：可能是另一台机器/其他工具在用同一账号、把 refresh token 
 A：网络无法访问 `chatgpt.com`，或该槽 token 已失效。点「收录当前登录的账号」刷新一次，仍失败就该重登。网络抖动时程序保留上次成功数据并显示灰色「暂不可刷新」。
 
 **Q：切号后侧边栏的项目/会话不见了？**
-A：程序切换时会自动携带项目状态（`CarryOverProjectState`），并自动继承当前账号最新的侧边栏分类布局（`SidebarLayoutSync`，v0.5.4+）。若仍为空，检查 `global-state.prev.json` 备份，或确认目标账号的 profile 已在本机生成后再切换一次。
+A：程序切换时会自动携带项目状态（`CarryOverProjectState`），但 v0.5.5 起不再继承侧边栏分类布局。若仍为空，检查 `global-state.prev.json` 备份，或确认目标账号的本地配置已生成后再切换一次。
 
-**Q：切号后分类被重置 / 新增账号侧边栏是空的？**
-A：v0.5.4 起每次切换都会在关闭 Codex 后读取切换前的实际布局并应用到目标账号；添加新账号时会记录登录前的布局，收录后自动应用并重新加载 Codex。只需确保 Codex 本地数据目录指向正确（界面右下角），无需运行独立的同步脚本。
+**Q：为什么 v0.5.5 停用了侧边栏布局继承？**
+A：当前 Codex 客户端会把本机 `sidebar-custom-sections-v3` 和 app-server 自定义分区自动导入账号级云端分区，并能通过 `getAccountUserSidebarSections` 被其他设备读取，没有受支持的纯本地隔离机制。为避免把一台电脑的分区名称、顺序、项目路径和会话归属扩散到另一台电脑，v0.5.5 默认停用有风险的布局继承；已有会话和分区不会被自动删除或覆盖。
+
+**Q：之前已经被同步到账号云端的分类怎么办？**
+A：需要单独清理账号侧分区（先备份并确认只删除泄漏的分类，不影响会话内容），清理前请确认对同账号其他设备的影响；HyperCodex 不会自动删除或覆盖任何账号侧分区。
 
 **Q：切号会不会丢会话？**
 A：不会。会话在 `~/.codex/sessions` 与 `thread_history_1.sqlite`，切号只换 `auth.json` 与 UI 状态。

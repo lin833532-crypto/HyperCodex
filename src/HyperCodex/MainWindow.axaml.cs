@@ -24,7 +24,7 @@ public partial class MainWindow : Window
     volatile bool busy;
     volatile bool paused;
     volatile bool switching;        // 切换账号流程进行中（后台线程执行 Manager.Switch，界面不冻结）
-    volatile bool collecting;       // 收录当前登录账号流程进行中（可能自动重启 Codex 应用侧边栏布局）
+    volatile bool collecting;       // 收录当前登录账号流程进行中（后台线程执行 Manager.CollectCurrent，界面不冻结）
     volatile bool pendingRefresh;   // 忙时收到的强制刷新请求（收录/切换后）：等当前轮结束立刻补一轮，不丢请求
     volatile bool pendingCollect;   // 忙时点的「收录当前登录的账号」：本轮结束后自动执行
     string pendingSwitchSlot;       // 忙时点的「切换并使用选中账号」：本轮结束后自动执行
