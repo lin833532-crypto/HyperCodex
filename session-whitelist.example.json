@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "accounts": [
+    {
+      "accountId": "replace-with-your-account-id",
+      "name": "my-account",
+      "capture": true
+    }
+  ]
+}

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -41,7 +41,7 @@ class Program
         // 单实例：示例模式不加锁（方便同时开截图/调试窗口），真实模式第二次启动只唤起已有窗口后退出
         if (!mock)
         {
-            var root = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
+            var root = Manager.ResolveDataRoot(AppContext.BaseDirectory);
             instanceGuard = SingleInstance.TryAcquire(root);
             if (instanceGuard == null)
             {
@@ -76,7 +76,7 @@ class Program
 
     static int Cli(string switchTo, bool debug, bool collect)
     {
-        var root = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
+        var root = Manager.ResolveDataRoot(AppContext.BaseDirectory);
         var mgr = new Manager(root);
 
         if (switchTo != null)

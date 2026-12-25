@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
@@ -16,7 +17,10 @@ namespace HyperCodex.Views;
 
 public partial class MainWindow : Window
 {
+    static readonly string VersionLabel = "V" + typeof(MainWindow).Assembly
+        .GetCustomAttribute<AssemblyInformationalVersionAttribute>().InformationalVersion;
     readonly Manager mgr;
+    SidebarCaptureWatcher sidebarWatcher;
     static bool IsMock => Environment.GetEnvironmentVariable("HYPERCODEX_MOCK") == "1";
     DispatcherTimer autoTimer;
     DispatcherTimer watchdog;
@@ -36,6 +40,8 @@ public partial class MainWindow : Window
     {
         mgr = m;
         InitializeComponent();
+        Title = "HyperCodex " + VersionLabel;
+        SidebarStatus.Text = VersionLabel + " · " + SidebarStatus.Text;
 
         var pngPath = Path.Combine(mgr.Root, "assets", "app-72.png");
         try { if (File.Exists(pngPath)) IconBox.Source = new Bitmap(pngPath); } catch { }
@@ -46,16 +52,6 @@ public partial class MainWindow : Window
             ? "Codex 目录：C:\\Users\\You\\.codex  (点击更改)"
             : "Codex 目录：" + mgr.CodexHome + "  (点击更改)";
 
-        BtnLibrary.IsVisible = OperatingSystem.IsWindows();
-        LocalLibraryWindow library = null;
-        BtnLibrary.Click += (_, _) => Safe(() =>
-        {
-            if (IsMock) { SetStatus("示例模式不读取本机会话"); return; }
-            if (library != null) { library.Activate(); return; }
-            library = new LocalLibraryWindow(mgr.CodexHome);
-            library.Closed += (_, _) => library = null;
-            library.Show(this);
-        });
         BtnRefresh.Click += (s, e) => Safe(() => RefreshAsync(false));
         BtnAdd.Click += async (s, e) =>
         {
@@ -72,7 +68,7 @@ public partial class MainWindow : Window
             }
             finally { paused = false; }
         };
-        PathBox.PointerPressed += async (s, e) => { library?.Close(); await PickCodexHome(); };
+        PathBox.PointerPressed += async (s, e) => await PickCodexHome();
         BtnOpen.Click += (s, e) =>
         {
             if (IsMock) { SetStatus("示例模式：不执行真实操作"); return; }
@@ -100,13 +96,22 @@ public partial class MainWindow : Window
             WindowsChrome.DarkTitleBar(this);
             StartAutoTimer();
             StartWatchdog();
+            StartSidebarWatcher();
             RefreshAsync(false);
         };
         Activated += (s, e) => MaybeRefreshOnOpen();
+        Closed += (s, e) => sidebarWatcher?.Dispose();
+    }
+
+    void StartSidebarWatcher()
+    {
+        if (IsMock) return;
+        sidebarWatcher = new SidebarCaptureWatcher(mgr, message =>
+            Dispatcher.UIThread.Post(() => SidebarStatus.Text = VersionLabel + " · " + message));
+        sidebarWatcher.Start();
     }
 
     // 收录当前登录的账号；若正好有一轮刷新/切换在跑，排队等当前操作结束自动执行（不再让用户白等 60 秒）
-    // 新账号收录后可能自动重启一次 Codex 以应用侧边栏布局，因此放到后台线程执行，避免界面冻结。
     void DoCollect()
     {
         if (IsMock) { SetStatus("示例模式：不执行真实操作"); return; }
@@ -224,7 +229,9 @@ public partial class MainWindow : Window
                 "这个目录里没有 auth.json / config.toml，可能不是 Codex 数据目录。仍然使用它吗？");
             if (!ok) return;
         }
+        sidebarWatcher?.Dispose();
         mgr.SetCodexHome(picked);
+        StartSidebarWatcher();
         PathLabel.Text = "Codex 目录：" + mgr.CodexHome + "  (点击更改)";
         SetStatus("已指定 Codex 数据目录");
         RefreshAsync(false, true);

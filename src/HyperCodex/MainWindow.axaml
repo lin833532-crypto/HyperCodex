@@ -2,7 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:ctl="using:HyperCodex.Controls"
         x:Class="HyperCodex.Views.MainWindow"
-        Title="HyperCodex V0.5.7"
+        Title="HyperCodex"
         Width="1056" Height="400"
         CanResize="False"
         WindowStartupLocation="CenterScreen"
@@ -20,12 +20,11 @@
                                Foreground="#E6E9EF" VerticalAlignment="Center"/>
                 </Border>
                 <Border Canvas.Left="86" Canvas.Top="50" Width="560" Height="20"
-                        ToolTip.Tip="本机会话在 HyperCodex 内按电脑保存。Codex 原生分区可能跟随账号同步。">
-                    <TextBlock Text="V0.5.7 · 用量定时自动刷新 · 独立登录态 · 本机会话分组"
+                        ToolTip.Tip="本地快照仅用于白名单账号。Codex 启用账号分区时，原生左栏可能与本地快照不同。">
+                    <TextBlock x:Name="SidebarStatus" Text="用量定时自动刷新 · 独立登录态"
                                FontSize="12" Foreground="#8A92A2" VerticalAlignment="Center"
                                TextTrimming="CharacterEllipsis"/>
                 </Border>
-                <Button x:Name="BtnLibrary" Canvas.Left="528" Canvas.Top="28" Width="124" Height="36" Content="本机会话" />
                 <Border x:Name="CurrentPill" Canvas.Left="674" Canvas.Top="30" Width="340" Height="32"
                         CornerRadius="9" Background="#18261E" BorderBrush="#2E4E3A" BorderThickness="1">
                     <TextBlock x:Name="CurrentText" Text="当前使用：读取中…"

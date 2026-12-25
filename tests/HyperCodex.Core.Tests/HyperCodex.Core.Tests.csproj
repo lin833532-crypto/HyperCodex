@@ -16,12 +16,13 @@
 
   <!-- 直接链接 Core 纯逻辑源码（不含 Avalonia 依赖的 Theme.cs），测的就是产品代码本身 -->
   <ItemGroup>
-    <Compile Include="..\..\src\HyperCodex\Core\LocalLibrary.cs" Link="Core\LocalLibrary.cs" />
     <Compile Include="..\..\src\HyperCodex\Core\Json.cs" Link="Core\Json.cs" />
     <Compile Include="..\..\src\HyperCodex\Core\Manager.cs" Link="Core\Manager.cs" />
     <Compile Include="..\..\src\HyperCodex\Core\Platform.cs" Link="Core\Platform.cs" />
     <Compile Include="..\..\src\HyperCodex\Core\RefreshPolicy.cs" Link="Core\RefreshPolicy.cs" />
     <Compile Include="..\..\src\HyperCodex\Core\SingleInstance.cs" Link="Core\SingleInstance.cs" />
     <Compile Include="..\..\src\HyperCodex\Core\SidebarLayoutSync.cs" Link="Core\SidebarLayoutSync.cs" />
+    <Compile Include="..\..\src\HyperCodex\Core\SessionWhitelist.cs" Link="Core\SessionWhitelist.cs" />
+    <Compile Include="..\..\src\HyperCodex\Core\SidebarCaptureWatcher.cs" Link="Core\SidebarCaptureWatcher.cs" />
   </ItemGroup>
 </Project>

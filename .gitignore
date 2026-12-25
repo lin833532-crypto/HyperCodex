@@ -21,6 +21,7 @@ accounts/
 accounts.json
 auth.json*
 settings.json
+session-whitelist.json
 *.prev.json
 global-state*.json
 gateway.json*
@@ -35,3 +36,12 @@ backups/
 Thumbs.db
 Desktop.ini
 .DS_Store
+publish/
+sidebar-layout*.json*
+
+# Local desktop state in source builds
+.instance.lock
+auth-before-add-*.json*
+accounts.json.tmp
+settings.json.tmp
+session-whitelist.json.*

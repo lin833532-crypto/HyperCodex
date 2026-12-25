@@ -5,6 +5,16 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.10] - 2026-12-26
+
+- 本地开发直接调试项目。图形界面与命令行共用仓库根目录的白名单、账号数据和单实例锁。
+- 版本号统一取自项目文件。
+- 移除旧版 WinForms 源码及其独立构建入口。
+
+- 可选用数据目录中的 `session-whitelist.json` 指定共享本机分组的账号，默认停用。
+- 新会话和分组移动通过文件事件记录。切出时再次保存，切入时核对目标账号，备份原布局并在事务中回读。
+- 移除单独的「本机会话」窗口，无需外部 CodexSidebarSync。检测到账号分区时提示本地布局可能不代表原生左栏。
+
 ## [0.5.7] - 2026-12-25
 
 ### Fixed

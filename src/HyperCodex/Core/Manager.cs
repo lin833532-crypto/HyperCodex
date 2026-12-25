@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 
@@ -45,8 +46,39 @@ public class Manager
     public string CodexHome;
     public string LiveAuth => Path.Combine(CodexHome, "auth.json");
     public readonly IPlatform Platform;
+    readonly object sidebarLock = new();
+    internal string SidebarStorageOverride { get; set; }
+    public string SidebarDataRoot
+    {
+        get
+        {
+            if (SidebarStorageOverride != null) return SidebarStorageOverride;
+            var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+                Environment.MachineName + "|" + Path.GetFullPath(CodexHome).ToUpperInvariant())));
+            return Path.Combine(local, "HyperCodex", "sidebar", key);
+        }
+    }
+    public SidebarLayoutSync SidebarSync => new(this);
+    public SessionWhitelist Whitelist => Core.SessionWhitelist.Load(Root);
     // 最近一次切换后的提示（供界面/CLI 在收尾提示里展示）
     public string LastSwitchNote = "";
+
+    // Source builds share the repository root across Debug/Release and GUI/CLI.
+    // Standalone builds continue to use their executable directory.
+    public static string ResolveDataRoot(string binaryDirectory)
+    {
+        var output = new DirectoryInfo(binaryDirectory);
+        var framework = output.Name.StartsWith("net", StringComparison.Ordinal) ? output : output.Parent;
+        var bin = framework?.Parent?.Parent;
+        var project = bin?.Parent;
+        if (framework?.Name.StartsWith("net", StringComparison.Ordinal) == true &&
+            bin?.Name == "bin" && project?.Name == "HyperCodex" &&
+            project.Parent?.Name == "src" && project.Parent.Parent is DirectoryInfo root &&
+            File.Exists(Path.Combine(project.FullName, "HyperCodex.csproj")))
+            return root.FullName;
+        return Path.TrimEndingDirectorySeparator(output.FullName);
+    }
 
     public Manager(string root, IPlatform platform = null)
     {
@@ -822,6 +854,34 @@ public class Manager
     public void StopCodex() => Platform.StopCodex();
     public void StartCodex() => Platform.StartCodex();
 
+    public bool CaptureCurrentWhitelisted(Action<string> status = null)
+    {
+        lock (sidebarLock)
+        {
+            try
+            {
+                var list = Whitelist;
+                if (!list.Enabled)
+                {
+                    status?.Invoke(list.Error ?? SidebarLayoutSync.DisabledNote);
+                    return false;
+                }
+                var id = AccountIdOf(ReadAuth(LiveAuth));
+                if (!list.Contains(id))
+                {
+                    status?.Invoke("当前账号未加入分组白名单");
+                    return false;
+                }
+                return SidebarSync.Capture(id, status);
+            }
+            catch (Exception ex)
+            {
+                status?.Invoke("分组记录失败：" + ex.Message);
+                return false;
+            }
+        }
+    }
+
     // ---------- 项目/会话归属跨账号携带 ----------
     static Dictionary<string, object> MapOf(Dictionary<string, object> d, string key)
         => d != null && d.TryGetValue(key, out var v) ? v as Dictionary<string, object> : null;
@@ -897,6 +957,11 @@ public class Manager
 
     public string Switch(string slotName, Action<string> status)
     {
+        lock (sidebarLock) return SwitchCore(slotName, status);
+    }
+
+    string SwitchCore(string slotName, Action<string> status)
+    {
         LastSwitchNote = "";
         var index = LoadIndex();
         var target = index.FirstOrDefault(x => x.Slot == slotName)
@@ -912,6 +977,7 @@ public class Manager
 
         var cur = ReadAuth(LiveAuth);
         var curId = AccountIdOf(cur);
+        if (Whitelist.Contains(curId)) CaptureCurrentWhitelisted(status);
 
         if (!string.IsNullOrEmpty(curId))
         {
@@ -932,11 +998,16 @@ public class Manager
         if (File.Exists(LiveAuth)) File.Copy(LiveAuth, Path.Combine(Root, "auth.json.prev"), true);
 
         WriteAuth(LiveAuth, target.Auth);
-        // 本机分组独立保存，切号时不合并旧版全局设置。
-
-        // 侧边栏布局继承自 v0.5.5 起停用：不再读写 Codex 的 sidebar-custom-sections-v3 与侧边栏视图偏好。
-        // 原因：Codex 会把本机分区自动导入账号云端，无法保证不同电脑之间的设备隔离。
-        LastSwitchNote = SidebarLayoutSync.DisabledNote;
+        var targetId = AccountIdOf(target.Auth);
+        try
+        {
+            var list = Whitelist;
+            LastSwitchNote = !list.Enabled ? list.Error ?? SidebarLayoutSync.DisabledNote
+                : !list.Contains(targetId) ? "目标账号未加入分组白名单"
+                : SidebarSync.Apply(targetId);
+        }
+        catch (Exception ex) { LastSwitchNote = "分组恢复失败：" + ex.Message; }
+        status?.Invoke(LastSwitchNote);
         status?.Invoke("已写入 " + email + "，正在启动 Codex…");
         StartCodex();
         return email;
@@ -993,11 +1064,18 @@ public class Manager
     // 添加账号第一步：存好当前登录态、清空、让 Codex 进入登录界面
     public void StartLoginMode(Action<string> status)
     {
+        lock (sidebarLock) StartLoginCore(status);
+    }
+
+    void StartLoginCore(Action<string> status)
+    {
         status?.Invoke("正在关闭 Codex…");
         StopCodex();
 
         var cur = ReadAuth(LiveAuth);
         var curId = AccountIdOf(cur);
+
+        if (Whitelist.Contains(curId)) CaptureCurrentWhitelisted(status);
 
         if (!string.IsNullOrEmpty(curId))
         {

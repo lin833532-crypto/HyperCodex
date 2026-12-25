@@ -4,7 +4,7 @@
 
 > Codex（ChatGPT 订阅账号）多账号用量管理与一键切换 · **Windows + macOS** 桌面小工具
 
-**一次只登一个号，看得到每个号的实时用量，用完了手动切下一个号。** 只改 `~/.codex/auth.json`，不碰任何会话内容——切号后历史对话照旧在；本机会话分组由 HyperCodex 单独保存在本机。
+**一次登录一个账号，按需切换。** HyperCodex 管理登录态和用量，保留 Codex 的会话正文。
 
 ![主界面](assets/screenshot.png)
 
@@ -13,9 +13,8 @@
 ## 功能特性
 
 - **用量总览**：5 小时 / 7 天两个窗口的余量（电池式，越用越短）、重置倒计时、会员到期时间、重置卡数量与最近到期时间；**周额度耗尽时 5h 也同步显示 `0%`**（即使接口仍返回 5h 余量），周额度恢复后 5h 自动恢复正常显示（v0.5.7）
-- **一键切换**：自动关闭并重启 Codex，换入目标账号登录态；本机会话分组独立保存在本机，不随切号合并，不会跨设备同步
-- **本机会话分组（v0.5.6，Windows）**：主界面点「本机会话」打开本地会话视图，直接读取本机 Codex 会话，按本机分组/项目管理「最近」会话；点击通过 Codex 协议打开，右键可移动到分组或项目。分组和项目归属只保存在 `%LOCALAPPDATA%\HyperCodex\<设备哈希>\groups.json`，同一台电脑的所有账号共享一份，不同电脑完全独立；复制到其他设备的布局会被拒绝。新设备没有初始分组时仅显示「最近」，不会带入其他电脑的分类
-- **侧边栏布局继承已停用（v0.5.5）**：Codex 桌面版会把本机 `sidebar-custom-sections-v3` 与 app-server 自定义分区自动导入账号级云端分区（`account-section-import` / `account-section-host-import`，受服务端 gate 控制），当前版本没有受支持的纯本地自定义分区机制。HyperCodex 无法保证「同一台电脑共享布局，但不同电脑绝不传播分区名、顺序、项目路径与会话归属」，因此默认停用布局继承，不再读写 Codex 的侧边栏数据库，也不再自动重载 Codex。已有会话、项目、现有本地分区与账号侧分区均保留不动
+- **一键切换**：保存当前账号的登录态，切换后重启 Codex。
+- **[本机分组白名单](#本机分组白名单)**：默认关闭。启用后在指定账号间复用 Codex 的本地布局。账号分区可能优先显示。
 - **操作不卡界面、不用干等**：切换 / 开始登录 / 收录账号在后台线程执行；刷新进行中点「切换」或「收录」会自动排队，本轮结束立刻执行，不会白等 60 秒
 - **单实例保护**：重复双击 exe 只会唤起已打开的窗口，不会出现两个进程并发轮换同一批令牌把会话顶掉
 - **账号收录**：三步引导添加新账号；也可不打断当前登录、原地快照刷新已有账号
@@ -26,15 +25,21 @@
 
 ## 快速开始
 
-### 从源码构建
+### 本地开发和调试
 
 要求：[.NET 10 SDK](https://dotnet.microsoft.com/download)（Windows / macOS / Linux 均可构建）。
 
 ```bat
 git clone https://github.com/lin833532-crypto/HyperCodex.git
 cd HyperCodex
-scripts\publish.cmd
+dotnet run --project src/HyperCodex
 ```
+
+日常调试直接运行项目，关闭当前 HyperCodex 窗口后再构建。Debug 和 Release 本地构建共用仓库根目录的配置、账号文件、白名单及单实例锁。请勿把白名单或登录态复制到构建输出目录。运行测试可用 `dotnet test tests/HyperCodex.Core.Tests`。
+
+### 可选的独立发布
+
+在需要分发时运行 `scripts\publish.cmd`。独立发布版使用可执行文件所在目录存放配置和账号数据。
 
 产物在 `dist\` 下，均为自包含单文件，拷到目标机器双击即用：
 
@@ -45,10 +50,6 @@ scripts\publish.cmd
 | macOS Intel | `dist\osx-x64\HyperCodex` |
 
 macOS 首次运行如被 Gatekeeper 拦截：右键 → 打开，或 `xattr -d com.apple.quarantine HyperCodex`。
-
-开发调试也可直接 `dotnet run --project src/HyperCodex`。
-
-> 旧版 Windows 专用实现（WinForms + .NET Framework，`csc` 直编零依赖）保留在 [`legacy/winforms/`](legacy/winforms/)，运行 `legacy\winforms\build.cmd` 仍可构建。
 
 ### 首次使用
 
@@ -88,7 +89,7 @@ macOS 首次运行如被 Gatekeeper 拦截：右键 → 打开，或 `xattr -d c
 
 ## 配置（settings.json）
 
-程序目录下的可选配置文件，属于数据文件，升级不覆盖：
+数据目录下的可选配置文件，升级时保留。
 
 ```json
 {
@@ -123,24 +124,33 @@ Windows 上 exe 为 `winexe` 子系统，CLI 输出会自动附加到父控制�
 
 ## 数据与隐私
 
-- 账号凭据只存在程序目录 `accounts/acc-*.json`（`auth.json` 快照），**绝不写入账号密码**，只处理 OAuth 登录态。
+- 账号凭据保存在数据目录的 `accounts/acc-*.json`（`auth.json` 快照），**绝不写入账号密码**，只处理 OAuth 登录态。
 - `settings.json` 里不要放任何 token / 密码。
 - 切换/添加时自动生成 `auth.json.prev`、`auth-before-add-<时间>.json` 备份。
-- 会话数据（`~/.codex/sessions`、`thread_history_1.sqlite` 等）**只读**，不删除、不改写、不迁移。v0.5.5 起侧边栏布局继承已停用：HyperCodex 不再读写 `.codex-global-state.sqlite` 中的 `sidebar-custom-sections-v3` 与侧边栏视图偏好；已有本地分区、账号侧分区、会话内容和项目归属均保留原状。跨设备隔离无法由 HyperCodex 保证，原因是当前 Codex 客户端自身会把本地分区自动同步到账号云端。
+- 会话正文只读。启用白名单后会更新 Codex 本地布局和视图偏好。Codex 自己可能将分组导入账号，其他机器可能看见。
 - **`accounts/*.json` 不可跨机器复制**：同一条 refresh token 链两地共用会互相刷废。多机请各自走「添加账号」拿独立 token 链。额度是账号级、存在服务端的，多机看到同一份用量属正常。
+
+## 本机分组白名单
+
+将仓库中的 `session-whitelist.example.json` 复制到程序数据目录并改名为 `session-whitelist.json`。本地开发时放在仓库根目录，与 README.md 同级。独立发布时放在可执行文件旁。真实白名单由 Git 忽略，只提交示例文件。将 `accountId` 填为本机 accounts.json 中对应的 `account_id`。名称仅供识别。每台电脑单独配置，修改后重启 HyperCodex。
+
+- 缺少文件、配置无效或没有启用的账号时不记录分组。未列出的账号以及 `capture: false` 的账号不会作为来源或目标。首次使用时请从布局正确、使用本地分区的账号开始。
+- 运行期间监听本机 Codex 数据库变化，合并短时间内的写入。切换前再次记录当前白名单账号的布局。启动目标账号前，只写入能唯一确认的本地配置。不会猜测缺失的账号，也不会从旧版缓存导入。
+- 快照保存到系统的 LocalApplicationData/HyperCodex/sidebar/设备与目录哈希/sidebar-layout.json，含分区、视图偏好及本地会话与项目 ID。替换时保留上一版 .bak 和最近一次写入前的 .restore.json。会话正文和项目归属由 Codex 维护。白名单和快照请勿提交或分享。
+- **账号分区限制**。Codex 可以自行导入分组并跨设备显示。HyperCodex 不调用账号分区写入接口。检测到账号分区偏好时仅更新本地会话索引，防止过时的本地副本替换快照。账号左栏的分组移动可能不会反映到本地。没有开启白名单的电脑仍可能看见 Codex 的账号分区。
 
 ## 技术要点
 
 ### 切换账号的固定顺序（顺序错了会失效）
 
 1. 关闭 Codex 相关进程
-2. 读 live `auth.json`，按 `account_id` 回写到它所属的槽——保住 refresh token 轮换
+2. 按白名单记录切出账号的本地分组。读 live `auth.json`，按 `account_id` 回写到它所属的槽——保住 refresh token 轮换
 3. 目标槽 token 剩余 <300s 则续期并回存
 4. 备份 `auth.json` → 写入目标账号
-5. 携带项目与会话归属（`CarryOverProjectState`）：Codex 把项目列表/会话归属按账号分桶存在 `.codex-global-state.json`，切号时把各桶并回顶层，避免侧边栏变空
+5. 仅在目标账号也已加入白名单时，核对并恢复已有本地布局，失败时保留原数据
 6. 启动 Codex
 
-> v0.5.5 起不再执行侧边栏布局移植：`SidebarLayoutSync` 仅保留停用说明，切换/添加/收录都不会读写 Codex 的 `sidebar-custom-sections-v3` 或侧边栏视图偏好，也不会为了应用布局自动重启 Codex。
+> 仅当白名单已启用且切出/切入账号都在白名单内时，HyperCodex 才会记录和恢复本地布局；未启用时不会读写 Codex 的 `sidebar-custom-sections-v3` 或侧边栏视图偏好，也不会为了应用布局自动重启 Codex。
 
 ### 平台抽象（`Core/Platform.cs`）
 
@@ -174,8 +184,8 @@ Windows 上 exe 为 `winexe` 子系统，CLI 输出会自动附加到父控制�
 | `TryAdoptLiveAuth()` | 登录态失效时从 Codex 当前登录态自动找回 |
 | `GetUsage()` / `RefreshUsage()` | 拉用量、汇总成 UsageRow |
 | `SendWithFailover()` | 连接协商 + 失败换路（服务器 4xx/5xx 不换路） |
-| `Switch()` / `CarryOverProjectState()` | 切换账号 / 携带项目状态 |
-| `SidebarLayoutSync` | 侧边栏布局继承默认停用（当前 Codex 会把本机分区同步到账号云端，无法保证设备隔离） |
+| `Switch()` / `SidebarLayoutSync` | 切换账号 / 按白名单记录并核对本机分组 |
+| `SidebarCaptureWatcher` / `SessionWhitelist` | 监听本机布局变化 / 读取设备私有白名单（默认停用） |
 | `CollectCurrent()` / `StartLoginMode()` | 收录当前登录 / 添加账号第一步 |
 
 ## 开发指南
@@ -197,10 +207,10 @@ A：可能是另一台机器/其他工具在用同一账号、把 refresh token 
 A：网络无法访问 `chatgpt.com`，或该槽 token 已失效。点「收录当前登录的账号」刷新一次，仍失败就该重登。网络抖动时程序保留上次成功数据并显示灰色「暂不可刷新」。
 
 **Q：切号后侧边栏的项目/会话不见了？**
-A：程序切换时会自动携带项目状态（`CarryOverProjectState`），但 v0.5.5 起不再继承侧边栏分类布局。若仍为空，检查 `global-state.prev.json` 备份，或确认目标账号的本地配置已生成后再切换一次。
+A：先检查窗口上方的分组提示和白名单文件。如果 Codex 启用了账号分区，左栏可以与已核对的本地分组不同。请勿通过反复切号或删除账号分区来强制刷新。
 
-**Q：为什么 v0.5.5 停用了侧边栏布局继承？**
-A：当前 Codex 客户端会把本机 `sidebar-custom-sections-v3` 和 app-server 自定义分区自动导入账号级云端分区，并能通过 `getAccountUserSidebarSections` 被其他设备读取，没有受支持的纯本地隔离机制。为避免把一台电脑的分区名称、顺序、项目路径和会话归属扩散到另一台电脑，v0.5.5 默认停用有风险的布局继承；已有会话和分区不会被自动删除或覆盖。
+**Q：为什么 v0.5.5 停用了侧边栏布局继承？v0.5.10 又启用了什么？**
+A：当前 Codex 客户端会把本机 `sidebar-custom-sections-v3` 和 app-server 自定义分区自动导入账号级云端分区，并能通过 `getAccountUserSidebarSections` 被其他设备读取，没有受支持的纯本地隔离机制。v0.5.5 因此默认停用布局继承；v0.5.10 将其改为可选的、仅对设备私有白名单账号生效的本机布局保持，默认仍关闭，且账号启用云分组时无法保证左栏优先显示本地分组。HyperCodex 不删除或覆盖账号侧分区。
 
 **Q：之前已经被同步到账号云端的分类怎么办？**
 A：需要单独清理账号侧分区（先备份并确认只删除泄漏的分类，不影响会话内容），清理前请确认对同账号其他设备的影响；HyperCodex 不会自动删除或覆盖任何账号侧分区。

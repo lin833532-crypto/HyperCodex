@@ -11,7 +11,7 @@ namespace HyperCodex.Core.Tests;
 
 // v0.5.5：当前 Codex 没有受支持的纯本地自定义分区机制，HyperCodex 默认停用侧边栏布局继承。
 // 这里验证切换 / 添加账号 / 收录都不会读写 Codex 的侧边栏数据库，也不会自动重启 Codex。
-public class SidebarLayoutV055Tests : IDisposable
+public partial class SidebarLayoutV055Tests : IDisposable
 {
     readonly string root;
     readonly string codexHome;
