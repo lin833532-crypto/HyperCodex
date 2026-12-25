@@ -5,6 +5,20 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.6] - 2026-12-25
+
+### Added
+- **本机会话分组（严格按设备隔离）**：新增「本机会话」窗口，只读读取本机 Codex 会话（`state_5.sqlite`，过滤归档、agent 与无效会话），以本机分组、项目和「最近」展示；支持搜索、折叠，点击通过 `codex://threads/<id>` 打开会话，右键移动到分组或项目。
+- 新增 `Core/LocalLibrary.cs` 与 `Views/LocalLibraryWindow.cs`：分组、项目归属和映射只保存在 `%LOCALAPPDATA%\HyperCodex\<设备哈希>\groups.json`；设备哈希由本机 MachineGuid 与规范化 Codex 目录计算，同一台电脑的所有账号共享，不同电脑各自独立，复制到其他设备的布局会被校验拒绝。
+- 新增 `LocalLibraryTests`，覆盖设备隔离校验、项目/分组/「最近」归属不重复以及会话索引只读过滤。
+
+### Changed
+- `Manager.Switch` 不再合并旧版全局项目设置；Codex 原生侧边栏布局继承保持停用（`SidebarLayoutSync.InheritanceEnabled = false`），不恢复 `CodexSidebarSync`，也不向账号级云端分区写入本机布局。
+- 主界面新增「本机会话」入口（Windows），副标题与添加账号说明更新为 `V0.5.6`；版本号提升到 `0.5.6`。macOS 端暂不显示该入口。
+
+### Tests
+- `dotnet test tests/HyperCodex.Core.Tests -c Release --nologo`：53 项通过、0 失败。
+
 ## [0.5.5] - 2026-12-25
 
 ### Changed

@@ -46,6 +46,16 @@ public partial class MainWindow : Window
             ? "Codex 目录：C:\\Users\\You\\.codex  (点击更改)"
             : "Codex 目录：" + mgr.CodexHome + "  (点击更改)";
 
+        BtnLibrary.IsVisible = OperatingSystem.IsWindows();
+        LocalLibraryWindow library = null;
+        BtnLibrary.Click += (_, _) => Safe(() =>
+        {
+            if (IsMock) { SetStatus("示例模式不读取本机会话"); return; }
+            if (library != null) { library.Activate(); return; }
+            library = new LocalLibraryWindow(mgr.CodexHome);
+            library.Closed += (_, _) => library = null;
+            library.Show(this);
+        });
         BtnRefresh.Click += (s, e) => Safe(() => RefreshAsync(false));
         BtnAdd.Click += async (s, e) =>
         {
@@ -62,7 +72,7 @@ public partial class MainWindow : Window
             }
             finally { paused = false; }
         };
-        PathBox.PointerPressed += async (s, e) => await PickCodexHome();
+        PathBox.PointerPressed += async (s, e) => { library?.Close(); await PickCodexHome(); };
         BtnOpen.Click += (s, e) =>
         {
             if (IsMock) { SetStatus("示例模式：不执行真实操作"); return; }

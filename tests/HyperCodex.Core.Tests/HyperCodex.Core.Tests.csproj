@@ -11,10 +11,12 @@
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.0" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.0" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />
   </ItemGroup>
 
   <!-- 直接链接 Core 纯逻辑源码（不含 Avalonia 依赖的 Theme.cs），测的就是产品代码本身 -->
   <ItemGroup>
+    <Compile Include="..\..\src\HyperCodex\Core\LocalLibrary.cs" Link="Core\LocalLibrary.cs" />
     <Compile Include="..\..\src\HyperCodex\Core\Json.cs" Link="Core\Json.cs" />
     <Compile Include="..\..\src\HyperCodex\Core\Manager.cs" Link="Core\Manager.cs" />
     <Compile Include="..\..\src\HyperCodex\Core\Platform.cs" Link="Core\Platform.cs" />

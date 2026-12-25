@@ -925,7 +925,7 @@ public class Manager
         if (File.Exists(LiveAuth)) File.Copy(LiveAuth, Path.Combine(Root, "auth.json.prev"), true);
 
         WriteAuth(LiveAuth, target.Auth);
-        CarryOverProjectState(status);
+        // 本机分组独立保存，切号时不合并旧版全局设置。
 
         // 侧边栏布局继承自 v0.5.5 起停用：不再读写 Codex 的 sidebar-custom-sections-v3 与侧边栏视图偏好。
         // 原因：Codex 会把本机分区自动导入账号云端，无法保证不同电脑之间的设备隔离。

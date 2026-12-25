@@ -11,9 +11,9 @@ public static class SidebarLayoutSync
 {
     public const string SectionKey = "sidebar-custom-sections-v3";
     public const bool InheritanceEnabled = false;
-    public const string DisabledNote = "侧边栏布局继承已停用";
+    public const string DisabledNote = "原生分区继承已停用";
     public const string DisabledReason =
-        "当前 Codex 会把本机侧边栏分区自动同步到账号云端，无法保证设备隔离；v0.5.5 已停用侧边栏布局继承。";
+        "当前 Codex 会把本机侧边栏分区自动同步到账号云端，无法保证设备隔离；已停用原生侧边栏布局继承。";
 
     public static bool HasCodexStateDatabase(string codexHome) =>
         !string.IsNullOrEmpty(codexHome) && File.Exists(Path.Combine(codexHome, ".codex-global-state.sqlite"));
