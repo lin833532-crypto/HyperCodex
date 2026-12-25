@@ -593,6 +593,13 @@ public class Manager
         return $"{span.Minutes}分";
     }
 
+    public const double ExhaustedUsedPercent = 99.5;
+
+    // 周额度已用尽时，5h 窗口即使接口仍返回余量，实际也无法使用；显示层统一按已用 100%（剩余 0%）处理。
+    // 每次刷新都重新基于接口原始值计算，周额度恢复后 5h 自动恢复正常显示。
+    public static double EffectiveP5Used(double p5Used, double p7Used)
+        => p5Used >= 0 && p7Used >= ExhaustedUsedPercent ? 100 : p5Used;
+
     public class UsageRow
     {
         public string Slot;

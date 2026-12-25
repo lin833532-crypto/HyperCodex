@@ -9,10 +9,10 @@
     <RootNamespace>HyperCodex</RootNamespace>
     <Product>HyperCodex</Product>
     <AssemblyTitle>HyperCodex</AssemblyTitle>
-    <Version>0.5.6</Version>
+    <Version>0.5.7</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
-    <FileVersion>0.5.6.0</FileVersion>
-    <InformationalVersion>0.5.6+desktop.localgroups</InformationalVersion>
+    <FileVersion>0.5.7.0</FileVersion>
+    <InformationalVersion>0.5.7+weekly-empty-5h</InformationalVersion>
     <Description>Codex / ChatGPT multi-account usage manager with one-click switching (Windows + macOS)</Description>
     <NeutralLanguage>zh-CN</NeutralLanguage>
   </PropertyGroup>

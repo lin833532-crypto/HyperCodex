@@ -5,6 +5,12 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.7] - 2026-12-25
+
+### Fixed
+- **周额度耗尽时 5h 仍显示余量、容易误切换**：当 7d 已用达到耗尽阈值（≥99.5%）时，即使 5h 接口仍返回余量，主界面 5h 剩余也统一按 `0%`（空进度条、耗尽色）显示，状态显示为额度已耗尽；后续刷新读到周额度恢复（<99.5%）时，5h 自动恢复正常显示。
+- 新增纯逻辑 `Manager.EffectiveP5Used` 与 7 条边界单测，覆盖周额度耗尽、临界值、恢复、5h/7d 无数据等场景（共 60 用例）。
+
 ## [0.5.6] - 2026-12-25
 
 ### Added

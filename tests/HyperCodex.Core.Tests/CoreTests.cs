@@ -129,6 +129,17 @@ public class CoreTests : IDisposable
     public void ResetText_Formats(long seconds, string expected)
         => Assert.Equal(expected, Manager.ResetText(seconds));
 
+    [Theory]
+    [InlineData(40.0, 100.0, 100.0)]
+    [InlineData(40.0, 99.5, 100.0)]
+    [InlineData(40.0, 99.49, 40.0)]
+    [InlineData(40.0, 20.0, 40.0)]
+    [InlineData(100.0, 20.0, 100.0)]
+    [InlineData(-1.0, 100.0, -1.0)]
+    [InlineData(40.0, -1.0, 40.0)]
+    public void EffectiveP5Used_WeeklyExhaustedEmptiesFiveHour(double p5Used, double p7Used, double expected)
+        => Assert.Equal(expected, Manager.EffectiveP5Used(p5Used, p7Used));
+
     // ---------- 文件读写 ----------
     [Fact]
     public void WriteAuth_ReadAuth_AtomicRoundTrip()

@@ -298,7 +298,7 @@ public partial class MainWindow : Window
     static int Level(double pct)
     {
         if (pct < 0) return -1;
-        if (pct >= 99.5) return 3;
+        if (pct >= Manager.ExhaustedUsedPercent) return 3;
         if (pct >= 90) return 2;
         if (pct >= 70) return 1;
         return 0;
@@ -449,8 +449,9 @@ public partial class MainWindow : Window
                 R7 = r.R7,
                 Active = r.Active
             };
-            double p5 = Percent(r.P5);
             double p7 = Percent(r.P7);
+            // 周额度耗尽时 5h 也按空显示；周额度恢复后恢复接口返回值。
+            double p5 = Manager.EffectiveP5Used(Percent(r.P5), p7);
             int l5 = Level(p5);
             int l7 = Level(p7);
             int worst = Math.Max(l5, l7);
